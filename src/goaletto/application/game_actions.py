@@ -355,6 +355,7 @@ async def user_effect(
                 club_id=club_id,
                 fixture_id=fixture_id,
                 command_id=command_id,
+                interface="miniapp" if actor.source == "miniapp" else None,
             ),
         )
     if spec.ownership_activity and ownership is not None:

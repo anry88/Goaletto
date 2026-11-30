@@ -1385,6 +1385,10 @@ class JourneyEventRow(Base):
             name="ck_journey_session_origin",
         ),
         CheckConstraint("NOT user_activity OR origin = 'user'", name="ck_journey_activity"),
+        CheckConstraint(
+            "interface IS NULL OR (origin = 'user' AND interface IN ('telegram','miniapp'))",
+            name="ck_journey_interface",
+        ),
         Index("ix_journey_manager_time", "analytics_manager_id", "occurred_at"),
         Index("ix_journey_retention", "recorded_at"),
         Index(
@@ -1407,6 +1411,7 @@ class JourneyEventRow(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     user_activity: Mapped[bool] = mapped_column(Boolean)
+    interface: Mapped[str | None] = mapped_column(String(16))
     envelope: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 

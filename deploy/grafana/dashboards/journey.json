@@ -3,7 +3,7 @@
   "title": "Goaletto · вход и участие",
   "description": "Текущий снимок фиксированного окна стартов 1/7/30 UTC-дней, рассчитанный существующим SQL. Не произвольный исторический cohort по time picker Grafana. Динамика — история снимков; значения не суммировать и не применять rate/increase. Internal/opt-out исключены из journey. Подробные campaign/locale/variant/tier/set срезы и исторический as-of остаются в операторском SQL/CLI, без идентификаторов в метках Prometheus.",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "tags": [
     "goaletto",
     "operator",
@@ -751,6 +751,74 @@
           }
         }
       ]
+    },
+    {
+      "id": 12,
+      "title": "Активность по интерфейсам · $window",
+      "description": "Уникальные игроки за окно. Ряды «Бот» и «Mini App» пересекаются. Общая активность с учётом пересечения — в «Игроки и источники». Открытия Mini App учитываются с включения сбора.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "goaletto-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "goaletto-vm"
+          },
+          "expr": "sum(goaletto_audience_interface_active{job=\"goaletto-worker\",window=\"$window\",interface=\"telegram\"} and on(job,instance) (goaletto_db_snapshot_success == 1) and on(job,instance) (time()-goaletto_db_snapshot_timestamp_seconds < 120))",
+          "legendFormat": "Бот",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "goaletto-vm"
+          },
+          "expr": "sum(goaletto_audience_interface_active{job=\"goaletto-worker\",window=\"$window\",interface=\"miniapp\"} and on(job,instance) (goaletto_db_snapshot_success == 1) and on(job,instance) (time()-goaletto_db_snapshot_timestamp_seconds < 120))",
+          "legendFormat": "Mini App",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "goaletto-vm"
+          },
+          "expr": "sum(goaletto_audience_interface_active{job=\"goaletto-worker\",window=\"$window\",interface=\"both\"} and on(job,instance) (goaletto_db_snapshot_success == 1) and on(job,instance) (time()-goaletto_db_snapshot_timestamp_seconds < 120))",
+          "legendFormat": "Оба интерфейса",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
     }
   ],
   "templating": {

@@ -30,7 +30,7 @@ from goaletto.domain.lineup import LineupInvalid
 from goaletto.domain.nationalities import flag
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import Manager
-from goaletto.miniapp.auth import read_actor, telegram_user
+from goaletto.miniapp.auth import read_actor, telegram_user, verified_launch
 from goaletto.miniapp.calendar import load_calendar, load_next_match
 from goaletto.miniapp.commands import (
     COMMANDS,
@@ -39,7 +39,7 @@ from goaletto.miniapp.commands import (
     StaleOwnership,
     execute_command,
 )
-from goaletto.miniapp.entry import list_offers, prepare_entry, select_club
+from goaletto.miniapp.entry import accept_app_entry, list_offers, prepare_entry, select_club
 from goaletto.miniapp.live import load_live
 from goaletto.miniapp.payments import invoice_for_order
 from goaletto.miniapp.reads import load_form
@@ -123,6 +123,7 @@ def create_app(
     public_origin: str | None = None,
     invoice_bot: Bot | None = None,
     payment_support_enabled: bool = False,
+    entry_internal_ids: frozenset[int] | None = None,
 ) -> web.Application:
     if not token or allowed_ids == frozenset():
         raise ValueError("Mini App requires a bot token and an explicit access policy")
@@ -196,6 +197,31 @@ def create_app(
             headers=RESPONSE_HEADERS,
         )
 
+    def identity_locale(user: WebAppUser) -> str:
+        return "en" if (user.language_code or "").startswith("en") else "ru"
+
+    async def open_entry(request: web.Request) -> web.Response:
+        now = datetime.now(UTC)
+        user = authenticate(request, now)
+        if isinstance(user, web.Response):
+            return user
+        if entry_internal_ids is not None:
+            launch = verified_launch(request.headers["Authorization"], user.id)
+            try:
+                async with asyncio.timeout(5), database.transaction() as session:
+                    await accept_app_entry(
+                        session,
+                        telegram_id=user.id,
+                        locale=identity_locale(user),
+                        internal=user.id in entry_internal_ids,
+                        launch=launch,
+                        now=now,
+                    )
+            except (OSError, SQLAlchemyError, TimeoutError):
+                logger.warning("Mini App opening could not be recorded")
+                return error("unavailable", 503)
+        return web.Response(status=204, headers=RESPONSE_HEADERS)
+
     async def club_prepare(request: web.Request) -> web.Response:
         now = datetime.now(UTC)
         user = authenticate(request, now)
@@ -226,10 +252,16 @@ def create_app(
                 card, locale = await select_club(
                     database,
                     telegram_id=user.id,
-                    locale="en" if (user.language_code or "").startswith("en") else "ru",
+                    locale=identity_locale(user),
                     club_id=club_id,
                     operation=operation,
                     now=now,
+                    launch=(
+                        verified_launch(request.headers["Authorization"], user.id)
+                        if entry_internal_ids is not None
+                        else None
+                    ),
+                    internal=entry_internal_ids is not None and user.id in entry_internal_ids,
                 )
         except (ClubUnavailable, PermissionDenied):
             return error("club_unavailable", 409)
@@ -512,6 +544,7 @@ def create_app(
     app.router.add_get("/live-controls.js", assets)
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
+    app.router.add_post("/api/v1/entry/open", open_entry)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)
     app.router.add_get("/api/v1/calendar", calendar, allow_head=False)
     app.router.add_get("/api/v1/match/next", next_match, allow_head=False)

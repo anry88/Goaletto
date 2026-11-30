@@ -1,8 +1,9 @@
 """Authenticate the signed Telegram launch before reading any game data."""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from urllib.parse import parse_qsl
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 from aiogram.utils.web_app import WebAppUser, safe_parse_webapp_init_data
 from sqlalchemy import select
@@ -13,6 +14,22 @@ from goaletto.infrastructure.models import Manager
 
 AUTH_MAX_AGE = timedelta(hours=1)
 CLOCK_SKEW = timedelta(seconds=30)
+LAUNCH_NAMESPACE = UUID("04f16198-8fee-4eee-8c61-64be4ad80685")
+
+
+@dataclass(frozen=True)
+class MiniAppLaunch:
+    operation: UUID
+    start_param: str | None
+
+
+def verified_launch(authorization: str, telegram_id: int) -> MiniAppLaunch:
+    """Read the stable launch key and attribution after signature verification."""
+    fields = dict(parse_qsl(authorization.partition(" ")[2], max_num_fields=20))
+    return MiniAppLaunch(
+        uuid5(LAUNCH_NAMESPACE, f"{telegram_id}:{fields['hash']}"),
+        fields.get("start_param"),
+    )
 
 
 def telegram_user(authorization: str, token: str, *, now: float) -> WebAppUser | None:

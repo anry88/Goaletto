@@ -67,6 +67,7 @@ def main() -> None:
         public_origin=origin.geturl(),
         invoice_bot=invoice_bot,
         payment_support_enabled=payment_support,
+        entry_internal_ids=settings.internal_telegram_ids,
     )
 
     async def database_ready() -> bool:

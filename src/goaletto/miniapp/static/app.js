@@ -415,6 +415,22 @@ function renderHome(data) {
   setRoute("home");
 }
 
+let launchRecorded = false;
+
+function recordLaunch() {
+  if (!launch || document.hidden || launchRecorded) return;
+  launchRecorded = true;
+  fetch("/api/v1/entry/open", {
+    method: "POST",
+    headers: {Authorization: `Telegram ${launch}`},
+    credentials: "omit",
+    mode: "same-origin",
+    cache: "no-store",
+  }).then(response => {
+    if (!response.ok) launchRecorded = false;
+  }).catch(() => { launchRecorded = false; });
+}
+
 async function loadHome(options = {}) {
   if (busy) return;
   const previous = route;
@@ -427,6 +443,7 @@ async function loadHome(options = {}) {
     setLocale(data.locale);
     ownerId = data.club?.ownership_id ?? null;
     if (options.boot) {
+      recordLaunch();
       follow = launchView() ?? rememberedView();
     } else if (options.keep && oldOwner === ownerId && previous.view !== "home") {
       follow = previous;
@@ -961,7 +978,10 @@ if (launch) {
     if (selected) request("/api/v1/clubs/claim", renderHome, selected);
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") loadHome({keep: true});
+    if (document.visibilityState === "visible") {
+      recordLaunch();
+      loadHome({keep: true});
+    }
   });
   loadHome({boot: true});
 } else {

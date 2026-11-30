@@ -21,9 +21,10 @@ FRESH = (
 def build_dashboard(labels: tuple[SourceLabel, ...], coverage: datetime | None) -> dict[str, Any]:
     panels: list[dict[str, Any]] = []
     description = (
-        "Регистрация — первый принятый /start. Активный — уникальный менеджер с явным "
-        "действием в игре; автоматические матчи и уведомления не считаются. "
-        "Внутренние аккаунты и opt-out исключены. Окна скользящие: 24 часа, 7 и 30 суток."
+        "Регистрация — первый /start или открытие Mini App. "
+        "Активность бота и Mini App считается вместе, каждый игрок учитывается один раз. "
+        "Учитываются явные входы и действия. Автоматические матчи, уведомления, фоновые "
+        "запросы, внутренние аккаунты и отказавшиеся от аналитики исключены."
     )
     coverage_text = (
         "Данные об активности с "
@@ -140,18 +141,48 @@ def build_dashboard(labels: tuple[SourceLabel, ...], coverage: datetime | None) 
         ("unknown", "Неизвестный источник"),
         ("other", "Другие источники"),
     ]
+    sources_y = 21
     for title, window, measure, x, y, width in (
-        ("Регистрации по источникам · всего", "all", "registered", 0, 12, 12),
-        ("Новые регистрации по источникам · $period", "$period", "registered", 12, 12, 12),
-        ("Активные по источникам · $period", "$period", "active", 0, 21, 24),
+        ("Регистрации по источникам · всего", "all", "registered", 0, sources_y, 12),
+        ("Новые регистрации по источникам · $period", "$period", "registered", 12, sources_y, 12),
+        (
+            "Активные по источникам · $period",
+            "$period",
+            "active",
+            0,
+            sources_y + max(9, len(names)),
+            24,
+        ),
     ):
         targets = [
             target(f"S{i:02}", query(window, measure, bucket), name)
             for i, (bucket, name) in enumerate(names)
         ]
         add(title, targets, "bargauge", x, y, width, max(9, len(names)))
-    # Keep rows separate even with the maximum source catalog.
-    panels[-1]["gridPos"]["y"] = 12 + max(9, len(names))
+    trend = [
+        {**target(ref, query(window, "active"), legend), "instant": False, "range": True}
+        for ref, window, legend in (
+            ("A", "1d", "24 часа"),
+            ("B", "7d", "7 дней"),
+            ("C", "30d", "30 дней"),
+        )
+    ]
+    panels.append(
+        {
+            "id": 13,
+            "title": "Активные игроки · динамика",
+            "description": (
+                "В каждой точке — уникальные игроки за предшествующие 24 часа, 7 или 30 суток. "
+                "Открытия Mini App учитываются с включения их сбора."
+            ),
+            "type": "timeseries",
+            "datasource": DS,
+            "gridPos": {"x": 0, "y": 12, "w": 24, "h": 9},
+            "targets": trend,
+            "fieldConfig": {"defaults": {"unit": "none", "decimals": 0, "min": 0}, "overrides": []},
+            "options": {"legend": {"displayMode": "list", "placement": "bottom"}},
+        }
+    )
     return {
         "uid": "goaletto-audience",
         "title": "Goaletto · игроки и источники",
@@ -160,13 +191,21 @@ def build_dashboard(labels: tuple[SourceLabel, ...], coverage: datetime | None) 
         + coverage_text
         + " Числа — текущие SQL-снимки фиксированных окон, не произвольный исторический cohort.",
         "schemaVersion": 39,
-        "version": 1,
+        "version": 2,
         "editable": False,
         "tags": ["goaletto", "players", "acquisition"],
         "timezone": "utc",
         "refresh": "30s",
-        "time": {"from": "now-6h", "to": "now"},
+        "time": {"from": "now-7d", "to": "now"},
         "panels": panels,
+        "links": [
+            {
+                "title": "Активность по интерфейсам",
+                "type": "link",
+                "url": "/d/goaletto-launch",
+                "targetBlank": False,
+            }
+        ],
         "templating": {
             "list": [
                 {

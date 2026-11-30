@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
+from typing import Literal
 from uuid import UUID
 
 CONTRACT_VERSION = 1
@@ -188,6 +189,7 @@ class JourneyEvent:
     variant: str | None = None
     reason: Reason | None = None
     target: Surface | None = None
+    interface: Literal["telegram", "miniapp"] | None = None
 
     def __post_init__(self) -> None:
         spec = EVENT_SPECS.get(self.name)
@@ -197,6 +199,10 @@ class JourneyEvent:
             raise ValueError("Origin does not match event contract")
         if not isinstance(self.surface, Surface):
             raise ValueError("Unknown surface")
+        if self.interface is not None and (
+            self.interface not in {"telegram", "miniapp"} or self.origin != Origin.USER
+        ):
+            raise ValueError("Unknown user interface")
         require_utc(self.occurred_at)
         require_utc(self.recorded_at)
         if self.recorded_at < self.occurred_at:

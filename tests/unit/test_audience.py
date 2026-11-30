@@ -11,7 +11,10 @@ from goaletto.infrastructure.audience_dashboard import build_dashboard, publish_
 def test_native_panels_have_real_counts_freshness_and_guarded_source_mapping():
     labels = (SourceLabel("c01", "Private_CaseSensitive", "one"),)
     dashboard = build_dashboard(labels, datetime(2026, 10, 20, tzinfo=UTC))
-    assert len(dashboard["panels"]) == 12
+    assert len(dashboard["panels"]) == 13
+    trend = next(panel for panel in dashboard["panels"] if panel["type"] == "timeseries")
+    assert len(trend["targets"]) == 3
+    assert all(query["range"] and not query["instant"] for query in trend["targets"])
     assert "24 часа" in str(dashboard) and "30 дней" in str(dashboard)
     for panel in dashboard["panels"]:
         for query in panel.get("targets", []):

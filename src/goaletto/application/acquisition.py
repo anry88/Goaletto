@@ -5,6 +5,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from sqlalchemy import select
@@ -129,12 +130,34 @@ async def accept_start(
     locale: str = "ru",
     internal: bool = False,
 ) -> StartResult:
+    return await accept_entry(
+        session,
+        telegram_id=telegram_id,
+        operation=telegram_operation(update_id),
+        payload=payload,
+        at=at,
+        locale=locale,
+        internal=internal,
+    )
+
+
+async def accept_entry(
+    session: AsyncSession,
+    *,
+    telegram_id: int,
+    operation: UUID,
+    payload: str | None,
+    at: datetime,
+    locale: str = "ru",
+    internal: bool = False,
+    interface: Literal["miniapp"] | None = None,
+) -> StartResult:
     require_utc(at)
     if not session.in_transaction():
         raise ValueError("Start attribution needs a transaction")
     if type(telegram_id) is not int or not 0 < telegram_id < 2**63 or locale not in {"ru", "en"}:
         raise ValueError("Invalid manager identity or locale")
-    operation = telegram_operation(update_id)
+    initial = {"bot_available": False} if interface == "miniapp" else {}
     await session.execute(
         insert(Manager)
         .values(
@@ -144,6 +167,7 @@ async def accept_start(
             is_internal=internal,
             created_at=at,
             first_game_start_at=None,
+            **initial,
         )
         .on_conflict_do_nothing(index_elements=["telegram_id"])
     )
@@ -216,6 +240,7 @@ async def accept_start(
                 analytics_manager_id=analytics_id,
                 session_id=uuid5(operation, "session-proposal"),
                 campaign_id=campaign_id,
+                interface=interface,
             ),
         )
     return StartResult(manager.id, analytics_id, operation, kind, campaign_id, True)

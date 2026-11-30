@@ -22,6 +22,12 @@ club, ownership, fixture, command, outbox, person, season. Дополнител�
 конечные reason, target и experiment variant control/a/b. campaign_id относится к
 атрибуции привлечения, feedback_campaign_id — к предложению опроса.
 
+Для новых пользовательских событий отдельно сохраняется `interface=miniapp`
+в столбце журнала, вне envelope. Он уточняет интерфейс и сохраняет прежние
+feature surfaces и правила активности.
+Подписанный запуск Mini App использует `start_accepted`; для нового менеджера
+он также создаёт первый `manager_started`. Старые envelopes сохраняются.
+
 Имена людей, Telegram ID, username, raw /start, callback_data, message, exception,
 платёжные реквизиты и комментарий отсутствуют в envelope. Их нельзя передать как
 произвольные properties. `operation_id` и остальные корреляции остаются restricted,

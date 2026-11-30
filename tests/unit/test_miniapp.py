@@ -164,6 +164,26 @@ async def test_public_miniapp_requires_signed_launch_without_tester_allowlist():
         assert (await response.json())["club"]["name"] == "<Аврора>"
 
 
+async def test_miniapp_launch_is_explicit_signed_and_stable(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    now = datetime.now(UTC)
+    database = club_database(now)
+    accept = AsyncMock()
+    monkeypatch.setattr(web, "accept_app_entry", accept)
+    app = web.create_app(database, token=TOKEN, allowed_ids=None, entry_internal_ids=frozenset())
+    async with TestClient(TestServer(app)) as client:
+        headers = {"Authorization": signed_launch(signed_at=now)}
+        assert (await client.get("/api/v1/home", headers=headers)).status == 200
+        assert (await client.post("/api/v1/entry/open")).status == 401
+        accept.assert_not_awaited()
+        assert (await client.post("/api/v1/entry/open", headers=headers)).status == 204
+        assert (await client.post("/api/v1/entry/open", headers=headers)).status == 204
+        first, second = [call.kwargs for call in accept.await_args_list]
+        assert first["launch"] == second["launch"]
+        assert first["telegram_id"] == TESTER and not first["internal"]
+
+
 @pytest.mark.parametrize(
     "chat_type,sender_id,expected",
     [("private", TESTER, "launch"), ("private", TESTER + 1, "denied"), ("group", TESTER, None)],

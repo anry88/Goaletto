@@ -40,6 +40,7 @@ def event_envelope(event: JourneyEvent) -> dict[str, object]:
             asdict(event), default=lambda v: v.isoformat() if isinstance(v, datetime) else str(v)
         )
     )
+    result.pop("interface")
     return result
 
 
@@ -142,7 +143,9 @@ async def record_event(session: AsyncSession, event: JourneyEvent) -> bool:
         )
     )
     if existing is not None:
-        if not same_effect(existing.envelope, event_envelope(event)):
+        if not same_effect(existing.envelope, event_envelope(event)) or (
+            existing.interface is not None and existing.interface != event.interface
+        ):
             raise ValueError("Logical effect key was reused with different content")
         return False
     if event.name == "manager_started":
@@ -197,6 +200,7 @@ async def record_event(session: AsyncSession, event: JourneyEvent) -> bool:
             occurred_at=event.occurred_at,
             recorded_at=event.recorded_at,
             user_activity=spec.user_activity,
+            interface=event.interface,
             envelope=event_envelope(event),
         )
         .on_conflict_do_nothing(index_elements=["version", "operation_id", "effect_number"])
@@ -211,7 +215,11 @@ async def record_event(session: AsyncSession, event: JourneyEvent) -> bool:
                 JourneyEventRow.effect_number == event.effect_number,
             )
         )
-        if existing is None or not same_effect(existing.envelope, event_envelope(event)):
+        if (
+            existing is None
+            or not same_effect(existing.envelope, event_envelope(event))
+            or (existing.interface is not None and existing.interface != event.interface)
+        ):
             raise ValueError("Conflicting logical effect")
         return False
     if event.name == "manager_started" and manager is not None:
