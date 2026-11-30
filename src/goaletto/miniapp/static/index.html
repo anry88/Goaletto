@@ -20,6 +20,7 @@
     <script defer src="/settings.js"></script>
     <script defer src="/live-pitch.js"></script>
     <script defer src="/live.js"></script>
+    <script defer src="/live-controls.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -146,6 +147,15 @@
           <p id="live-episode" class="live-episode" role="status" hidden></p>
         </div>
         <button id="live-mode" class="text-button" type="button"></button>
+        <details id="live-controls-panel" class="finance-detail" hidden>
+          <summary id="live-controls-title"></summary>
+          <p id="live-controls-notice" role="status" hidden></p>
+          <div id="live-controls-content"></div>
+        </details>
+        <dialog id="live-command-confirm" aria-labelledby="live-command-title">
+          <h2 id="live-command-title"></h2>
+          <div id="live-command-content"></div>
+        </dialog>
         <ul id="live-events" class="live-events" hidden></ul>
         <details class="finance-detail">
           <summary id="live-stat-title"></summary>

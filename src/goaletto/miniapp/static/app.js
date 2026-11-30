@@ -245,7 +245,9 @@ function setRoute(view, arg, params = {}) {
 
 function goBack() {
   if (busy) return;
-  if (managementConfirm.open) {
+  if (liveCommandConfirm.open) {
+    liveCommandConfirm.close();
+  } else if (managementConfirm.open) {
     managementConfirm.close();
   } else if (marketConfirm.open) {
     marketConfirm.close();

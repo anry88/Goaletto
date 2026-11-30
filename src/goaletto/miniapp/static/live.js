@@ -111,6 +111,8 @@ function stopLiveMatch() {
   if (!liveSession) return;
   clearTimeout(liveSession.timer);
   liveSession.abort?.abort();
+  liveSession.controlAbort?.abort();
+  if (liveCommandConfirm.open) liveCommandConfirm.close();
   cancelAnimationFrame(liveSession.animation);
   liveSession = null;
 }
@@ -227,6 +229,7 @@ function renderLiveMatch(session, now) {
     document.querySelector("#live-episode").textContent = recent?.text ?? "";
     document.querySelector("#live-episode").hidden = !recent;
     livePitch.hidden = session.textMode;
+    liveControls.hidden = !data.match_id || session.replayAt !== null;
     document.querySelector("#live-mode").textContent = session.textMode ? words.pitch : words.text;
     document.querySelector("#live-mode").hidden = !liveDraw;
     const events = document.querySelector("#live-events");
@@ -294,6 +297,7 @@ async function pollLive(session) {
         if (session !== liveSession) return;
         if (data.ownership_id !== ownerId) { await loadHome({keep:true}); return; }
         receiveLive(session,data,at);
+        refreshLiveControls(session);
         session.backoff = 0;
       } else if (response.status === 429) {
         delay = Math.max(delay,(Number(response.headers.get("Retry-After")) || 10)*1000);
@@ -335,6 +339,7 @@ function loadLiveMatch(id) {
     document.querySelector("#live-back").onclick = goBack;
     document.querySelector("#live-stat-title").textContent = words.stats;
     liveCanvas.setAttribute("aria-label",words.field);
+    mountLiveControls(session);
     const mode = document.querySelector("#live-mode");
     mode.onclick = () => {
       session.textMode = !session.textMode;

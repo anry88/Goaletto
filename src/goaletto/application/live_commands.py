@@ -188,6 +188,7 @@ async def load_live_screen(
     match_id: UUID | None = None,
     clock: Callable[[], datetime] | None = None,
     record: bool = True,
+    controls_only: bool = False,
 ) -> LiveScreen:
     ownership, club, fixture, match = await _context(session, actor, match_id)
     at = max(actor.at, clock() if clock else datetime.now(UTC))
@@ -235,7 +236,7 @@ async def load_live_screen(
     next_lineup_lock_at: datetime | None = None
     next_is_home = False
     next_locked = False
-    if (
+    if not controls_only and (
         state is None
         or fixture.status == "scheduled"
         or state.phase in {MatchPhase.FULL_TIME, MatchPhase.ABANDONED}
@@ -274,13 +275,15 @@ async def load_live_screen(
         deadline,
         opened,
         recent,
-        await load_commentary(session, state) if state else (),
+        await load_commentary(session, state) if state and not controls_only else (),
         next_fixture,
         next_lineup_lock_at,
         next_is_home,
         next_locked,
         manager.timezone_name if manager is not None else "UTC",
-        await vip_clubs(session, {fixture.home_club_id, fixture.away_club_id}, actor.at),
+        await vip_clubs(session, {fixture.home_club_id, fixture.away_club_id}, actor.at)
+        if not controls_only
+        else frozenset(),
     )
 
 

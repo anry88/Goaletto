@@ -100,7 +100,7 @@ function createLivePitch(canvas) {
     const drift = moving ? Math.sin(seconds*1.55)*5.4 + Math.sin(seconds*.46)*2.1 : 0;
     let ballX = 50+drift, ballY = 31 + (moving ? Math.sin(seconds*.97)*3.9 : 0);
     const incident = action?.event;
-    const elapsed = action ? (time-action.at)/1000 : 0;
+    const elapsed = action ? Math.max(0,time-action.at)/1000 : 0;
     const attack = incident && ["goal","save","post","wide","corner","interception","penalty_scored","penalty_missed"]
       .includes(incident.kind);
     if (moving && attack && elapsed < 4 && incident.side) {

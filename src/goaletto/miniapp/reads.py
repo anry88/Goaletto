@@ -43,6 +43,7 @@ from goaletto.miniapp.auth import read_actor
 from goaletto.miniapp.commands import JSON_VALUE
 from goaletto.miniapp.facilities import load_facilities
 from goaletto.miniapp.finance import finance_read
+from goaletto.miniapp.live_controls import controls_document
 from goaletto.miniapp.settings import country_options, stars_history
 from goaletto.miniapp.squad import match_portrait
 from goaletto.miniapp.staff import load_staff_resource
@@ -361,26 +362,15 @@ async def load_form(
             case "standings" | "cup" | "champions" | "match-detail" | "friendly-history":
                 value = await load_tournament(session, actor, resource, page, object_id)
             case "live-controls":
-                live_controls_screen = await live_commands.load_live_screen(
-                    session, actor, record=False
-                )
-                value = _document(
-                    live_controls_screen,
-                    "state",
-                    "projected",
-                    "commentary",
-                    "vip_clubs",
-                    "next_fixture",
-                )
-                if live_controls_screen.state is not None:
-                    team = (
-                        live_controls_screen.state.home
-                        if live_controls_screen.side.value == "home"
-                        else live_controls_screen.state.away
+                value = controls_document(
+                    await live_commands.load_live_screen(
+                        session,
+                        actor,
+                        record=False,
+                        controls_only=object_id is not None,
+                        match_id=object_id,
                     )
-                    value["players"] = [
-                        _take(player, "id", "name", "position") for player in team.snapshot.players
-                    ]
+                )
             case _:
                 raise LookupError("Unknown resource")
     serialized: dict[str, Any] = JSON_VALUE.dump_python(value, mode="json")
