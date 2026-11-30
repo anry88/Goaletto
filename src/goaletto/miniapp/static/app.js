@@ -889,6 +889,9 @@ function finishFeedback(key = "feedbackDone") {
 
 setLocale(locale);
 if (launch) {
+  const paper = document.querySelector('meta[name="theme-color"]').content;
+  if (telegram.isVersionAtLeast?.("6.1")) telegram.setBackgroundColor(paper);
+  if (telegram.isVersionAtLeast?.("6.9")) telegram.setHeaderColor(paper);
   telegram.ready();
   telegram.expand();
   refresh.hidden = false;

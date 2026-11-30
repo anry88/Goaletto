@@ -1,11 +1,15 @@
 :root {
   color-scheme: light;
-  --paper: #f2ede1;
-  --ink: #20281e;
-  --moss: #283e2c;
-  --burgundy: #732f40;
-  --light: #fffaf0;
-  --line: #b6ad97;
+  --paper: #f3e8d3;
+  --light: #fcf5e7;
+  --ivory: #ecdabd;
+  --ink: #383634;
+  --burgundy: #6f2d33;
+  --burgundy-dark: #50272b;
+  --moss: #50543e;
+  --turf: #6d6f53;
+  --turf-shade: #60644b;
+  --line: #b7a68a;
   font: 16px/1.5 system-ui, sans-serif;
   color: var(--ink);
   background: var(--paper);
@@ -84,7 +88,7 @@ h1 {
   overflow: hidden;
   padding: 1.7rem 1.25rem;
   color: var(--light);
-  background: var(--moss);
+  background: var(--burgundy);
   border-radius: 0.6rem 0.6rem 0 0;
 }
 
@@ -94,9 +98,9 @@ h1 {
   right: -3rem;
   width: 14rem;
   height: 14rem;
-  border: 1px solid #fffaf03d;
+  border: 1px solid rgb(236 218 189 / 28%);
   border-radius: 50%;
-  box-shadow: 0 0 0 1.65rem #ffffff0f, 0 0 0 3rem #ffffff0b;
+  box-shadow: 0 0 0 1.65rem rgb(236 218 189 / 8%), 0 0 0 3rem rgb(236 218 189 / 5%);
   content: '';
   pointer-events: none;
 }
@@ -119,13 +123,13 @@ h1 {
 }
 
 .tier {
-  color: #e8dfc6;
+  color: var(--ivory);
 }
 
 .vip {
   padding: 0.13rem 0.5rem;
-  color: var(--light);
-  background: var(--burgundy);
+  color: var(--burgundy-dark);
+  background: var(--ivory);
   border-radius: 0.25rem;
 }
 
@@ -182,7 +186,8 @@ h1 {
 
 .action {
   color: var(--light);
-  background: var(--moss);
+  background: var(--burgundy);
+  border-color: var(--burgundy);
 }
 
 .notice .action {
@@ -446,7 +451,7 @@ h1 {
   padding: 0.65rem 0.4rem;
   border: 1px solid var(--moss);
   border-radius: 0.6rem;
-  background: repeating-linear-gradient(#365044 0 14%, #3d594a 14% 28%);
+  background: repeating-linear-gradient(var(--turf-shade) 0 14%, var(--turf) 14% 28%);
 }
 
 .lineup-pitch-row {
@@ -547,7 +552,7 @@ h1 {
 }
 
 #lineup-picker::backdrop {
-  background: rgb(15 29 23 / 70%);
+  background: rgb(56 54 52 / 70%);
 }
 
 #lineup-picker header {
@@ -700,7 +705,7 @@ h1 {
 }
 
 #facilities-confirm::backdrop {
-  background: rgb(15 29 23 / 70%);
+  background: rgb(56 54 52 / 70%);
 }
 
 #facilities-confirm h2 {
@@ -749,7 +754,7 @@ h1 {
 }
 
 :is(#market-confirm, #management-confirm, #live-command-confirm)::backdrop {
-  background: rgb(15 29 23 / 70%);
+  background: rgb(56 54 52 / 70%);
 }
 
 :is(#market-confirm, #management-confirm, #live-command-confirm) h2 {
@@ -867,8 +872,8 @@ h1 {
 .live-board {
   margin: .75rem 0;
   padding: .8rem;
-  background: #122f26;
-  color: #f9f3e5;
+  background: var(--burgundy-dark);
+  color: var(--light);
   border-radius: 13px;
 }
 
@@ -892,7 +897,7 @@ h1 {
   position: absolute;
   width: .39rem;
   height: .39rem;
-  border: 1px solid #f9f3e5;
+  border: 1px solid var(--ivory);
   border-radius: 50%;
   background: var(--team-color);
   top: 0;
@@ -924,7 +929,7 @@ h1 {
 }
 
 .live-board .live-episode {
-  color: #ffe09a;
+  color: var(--ivory);
   font-size: .91rem;
 }
 
@@ -963,9 +968,9 @@ h1 {
   height: .24rem;
   border-radius: 2px;
   background: linear-gradient(90deg,var(--home-kit) var(--share),var(--away-kit) var(--share));
-  outline: 1px solid #b4d1be;
+  outline: 1px solid var(--ivory);
 }
 
 .live-possession-home { text-align: left; }
 .live-possession-away { text-align: right; }
-.live-possession-label { color: #ddebd9; }
+.live-possession-label { color: var(--ivory); }

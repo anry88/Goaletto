@@ -50,16 +50,20 @@ function createLivePitch(canvas) {
   surface.height = canvas.height;
   const grass = surface.getContext("2d");
   if (!grass) return null;
+  const styles = getComputedStyle(canvas);
+  const color = name => styles.getPropertyValue(name).trim();
+  const moss = color("--moss"), turf = color("--turf"), shade = color("--turf-shade");
+  const ivory = color("--ivory"), ink = color("--ink"), light = color("--light");
   const scale = canvas.width / 112;
   const transform = (ctx) => ctx.setTransform(scale,0,0,scale,6*scale,5*scale);
   transform(grass);
-  grass.fillStyle = "#112b24";
+  grass.fillStyle = moss;
   grass.fillRect(-6,-5,112,72);
   for (let i=0; i<10; i++) {
-    grass.fillStyle = i % 2 ? "#1b523d" : "#205e45";
+    grass.fillStyle = i % 2 ? shade : turf;
     grass.fillRect(i*10,0,10,pitchHeight);
   }
-  grass.strokeStyle = "#b4d1be";
+  grass.strokeStyle = ivory;
   grass.lineWidth = 0.30;
   grass.strokeRect(0,0,pitchWidth,pitchHeight);
   grass.strokeRect(0,15,15,32);
@@ -78,7 +82,7 @@ function createLivePitch(canvas) {
   for (const x of [10,50,90]) {
     grass.beginPath();
     grass.arc(x,31,0.42,0,2*Math.PI);
-    grass.fillStyle = "#b4d1be";
+    grass.fillStyle = ivory;
     grass.fill();
   }
 
@@ -98,10 +102,10 @@ function createLivePitch(canvas) {
     transform(context);
     for (const [id,player] of players) {
       const involved=action?.event?.player_id===id || action?.event?.other_player_id===id;
-      if (holder===id) dot(player.x,player.y,2.26,"#dde0ae","#21382d",0.23);
+      if (holder===id) dot(player.x,player.y,2.26,ivory,ink,0.23);
       dot(player.x,player.y,involved?1.88:1.49,colors[player.side],
-        involved?"#ffdc71":"#f3f3dd",involved?0.56:0.47);
+        involved?"#f5ce81":light,involved?0.56:0.47);
     }
-    dot(ball.x,ball.y,0.96,"#fff","#15251f",0.31);
+    dot(ball.x,ball.y,0.96,light,ink,0.31);
   };
 }
