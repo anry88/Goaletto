@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid5
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +30,7 @@ from goaletto.domain.market import (
     market_window,
     minimum_bid,
 )
+from goaletto.domain.match_types import POSITIONS
 from goaletto.domain.world import SKILL_NAMES
 from goaletto.infrastructure.models import (
     Auction,
@@ -454,6 +455,7 @@ async def place_bid(
     amount: int,
     *,
     clock: Callable[[], datetime] | None = None,
+    expected_minimum: int | None = None,
 ) -> BidResult:
     money(amount)
     owner, club = await owned_club(session, actor)
@@ -499,7 +501,10 @@ async def place_bid(
     if season.id != auction.season_id or not window.contains(at):
         raise ValueError("Transfer window closed or different calendar year")
     old = await leading(session, auction)
-    if amount < minimum_bid(auction.initial_price, old.amount if old else None):
+    current_minimum = minimum_bid(auction.initial_price, old.amount if old else None)
+    if expected_minimum is not None and expected_minimum != current_minimum:
+        raise ValueError("Auction quote changed")
+    if amount < current_minimum:
         raise ValueError("Bid below current minimum")
     if (
         await active_count(session, club.id) + await incoming_count(session, club.id, auction.id)
@@ -831,29 +836,56 @@ async def item_for(session: AsyncSession, auction: Auction) -> MarketItem:
 
 
 async def load_market(
-    session: AsyncSession, actor: Actor, page: int = 0, *, record: bool = True
+    session: AsyncSession,
+    actor: Actor,
+    page: int = 0,
+    *,
+    record: bool = True,
+    query: str = "",
+    position: str | None = None,
+    own_only: bool = False,
 ) -> MarketScreen:
     if type(page) is not int or not 0 <= page <= 999999:
         raise ValueError("Invalid market page")
+    if len(query) > 80 or position is not None and position not in POSITIONS:
+        raise ValueError("Invalid market filter")
     owner, club = await owned_club(session, actor)
     _, window = await calendar_for(session, club.id, actor.at)
     account = (await locked_accounts(session, club.id))[club.id]
     set_id = await league_set_for(session, club)
-    count = (
-        await session.scalar(
-            select(func.count())
-            .select_from(Auction)
-            .where(Auction.league_set_id == set_id, Auction.status == "open")
-        )
-        or 0
+    filters = (
+        [Auction.seller_club_id == club.id]
+        if own_only
+        else [Auction.league_set_id == set_id, Auction.status == "open"]
     )
+    if query:
+        filters.append(
+            select(Person.id)
+            .where(Person.id == Auction.person_id, Person.name.icontains(query, autoescape=True))
+            .exists()
+        )
+    if position is not None:
+        filters.append(
+            select(Player.person_id)
+            .where(
+                Player.person_id == Auction.person_id,
+                (Player.position == position) | Player.alternative_positions.contains([position]),
+            )
+            .exists()
+        )
+    count = await session.scalar(select(func.count()).select_from(Auction).where(*filters)) or 0
     pages = max(1, (count + 4) // 5)
     page = min(page, pages - 1)
     rows = (
         await session.scalars(
             select(Auction)
-            .where(Auction.league_set_id == set_id, Auction.status == "open")
-            .order_by(Auction.ends_at, Auction.id)
+            .where(*filters)
+            .order_by(
+                Auction.status != "open",
+                case((Auction.status == "open", Auction.ends_at)).asc().nulls_last(),
+                Auction.closed_at.desc().nulls_last(),
+                Auction.id,
+            )
             .offset(page * 5)
             .limit(5)
         )
@@ -897,7 +929,12 @@ async def load_market(
 
 
 async def get_auction(
-    session: AsyncSession, actor: Actor, auction_id: UUID, *, record: bool = True
+    session: AsyncSession,
+    actor: Actor,
+    auction_id: UUID,
+    *,
+    record: bool = True,
+    include_own_history: bool = False,
 ) -> tuple[MarketScreen, MarketItem]:
     screen = await load_market(session, actor, record=record)
     auction = await session.get(Auction, auction_id)
@@ -905,7 +942,14 @@ async def get_auction(
     if (
         auction is None
         or club is None
-        or auction.league_set_id != await league_set_for(session, club)
+        or (
+            auction.league_set_id != await league_set_for(session, club)
+            and not (
+                include_own_history
+                and auction.seller_club_id == club.id
+                and auction.status != "open"
+            )
+        )
     ):
         raise PermissionDenied("Auction belongs to a different calendar")
     return screen, await item_for(session, auction)

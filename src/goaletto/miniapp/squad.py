@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from goaletto.application.club_view import get_player_card, get_squad_page
 from goaletto.application.discipline import plan_scope
 from goaletto.application.history import ReportLineupPlayer
+from goaletto.domain.finances import MAX_MONEY
 from goaletto.domain.market import MIN_PRICE
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import (
@@ -199,6 +200,7 @@ async def load_player(
         "status": card.status,
         "suspensions": suspensions,
         "sale_minimum": MIN_PRICE if card.status == "active" else None,
+        "sale_maximum": str(MAX_MONEY) if card.status == "active" else None,
         "injury": card.injury_severity,
         "injured_until": (
             card.injured_until.isoformat() if card.injured and card.injured_until else None

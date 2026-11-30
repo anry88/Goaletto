@@ -401,6 +401,7 @@ def create_app(
                     page=int(raw_page),
                     day=day,
                     query=request.query.get("q", ""),
+                    position=request.query.get("position") or None,
                     object_id=object_id,
                 )
         except (LookupError, PermissionDenied, ValueError):
@@ -421,6 +422,7 @@ def create_app(
             "/training.js": ("training.js", "text/javascript"),
             "/finance.js": ("finance.js", "text/javascript"),
             "/facilities.js": ("facilities.js", "text/javascript"),
+            "/market.js": ("market.js", "text/javascript"),
             "/app.css": ("app.css", "text/css"),
         }[path]
         return web.Response(
@@ -439,6 +441,7 @@ def create_app(
     app.router.add_get("/training.js", assets)
     app.router.add_get("/finance.js", assets)
     app.router.add_get("/facilities.js", assets)
+    app.router.add_get("/market.js", assets)
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)

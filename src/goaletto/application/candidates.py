@@ -411,21 +411,31 @@ async def load_candidates(
     if refresh_supply:
         for profile in ("player",) if kind == "player" else STAFF_ROLES:
             await replenish_pool(session, kind, profile, actor.at)
+    discoverable = (
+        (CandidateOffer.status == "available")
+        & ~select(ScoutDiscovery.person_id)
+        .where(ScoutDiscovery.person_id == Person.id, ScoutDiscovery.signed_at.is_(None))
+        .exists()
+        if kind == "player"
+        else (
+            (CandidateOffer.status == "available")
+            | (
+                (CandidateOffer.status == "private")
+                & CandidateOffer.person_id.in_(
+                    select(StaffCareer.person_id).where(
+                        StaffCareer.origin_club_id == club.id, StaffCareer.status == "pending"
+                    )
+                )
+            )
+        )
+    )
     rows = (
         await session.execute(
             select(CandidateOffer, Person)
             .join(Person)
             .where(
                 CandidateOffer.kind == kind,
-                (CandidateOffer.status == "available")
-                | (
-                    (CandidateOffer.status == "private")
-                    & CandidateOffer.person_id.in_(
-                        select(StaffCareer.person_id).where(
-                            StaffCareer.origin_club_id == club.id, StaffCareer.status == "pending"
-                        )
-                    )
-                ),
+                discoverable,
                 Person.career == kind,
             )
             .order_by(
@@ -494,6 +504,8 @@ async def sign_candidate(
     *,
     at: datetime,
     expected_outgoing: UUID | None = None,
+    expected_wage: int | None = None,
+    expected_offer_at: datetime | None = None,
 ) -> CandidateSigning:
     require_utc(at)
     if at < actor.at:
@@ -523,6 +535,7 @@ async def sign_candidate(
         or person is None
         or offer.status not in {"available", "private"}
         or offer.fee != quoted_fee
+        or (expected_offer_at is not None and offer.created_at != expected_offer_at)
     ):
         raise ValueError("Offer unavailable or price changed")
     from goaletto.application.staff_career import quoted_wage
@@ -532,6 +545,8 @@ async def sign_candidate(
         if offer.kind == "staff"
         else (offer.weekly_rate, False)
     )
+    if expected_wage is not None and expected_wage != wage:
+        raise ValueError("Candidate wage changed")
     worker = await session.scalar(
         select(Player if offer.kind == "player" else Staff)
         .where((Player.person_id if offer.kind == "player" else Staff.person_id) == person.id)
@@ -562,6 +577,13 @@ async def sign_candidate(
     ):
         raise ValueError("Last-season staff require the same season calendar")
     if offer.kind == "player":
+        private = await session.scalar(
+            select(ScoutDiscovery.person_id)
+            .where(ScoutDiscovery.person_id == person.id, ScoutDiscovery.signed_at.is_(None))
+            .limit(1)
+        )
+        if offer.status != "available" or private is not None:
+            raise ValueError("Player is not a public offer")
         if (
             not window.contains(at)
             or await active_count(session, club.id) + await incoming_count(session, club.id) >= 25

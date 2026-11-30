@@ -11,6 +11,7 @@ from uuid import UUID, uuid5
 from pydantic import (
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictBool,
@@ -54,6 +55,18 @@ JSON_VALUE: TypeAdapter[dict[str, Any]] = TypeAdapter(dict[str, Any])
 Nonnegative = Annotated[StrictInt, Field(ge=0, lt=2**63)]
 Positive = Annotated[StrictInt, Field(gt=0, lt=2**63)]
 ShortText = Annotated[StrictStr, Field(min_length=1, max_length=80)]
+
+
+def _decimal_amount(value: Any) -> Any:
+    if isinstance(value, str):
+        if len(value) > 19 or not value.isascii() or not value.isdecimal():
+            raise ValueError("Invalid decimal amount")
+        return int(value)
+    return value
+
+
+MarketAmount = Annotated[Nonnegative, BeforeValidator(_decimal_amount)]
+PositiveMarketAmount = Annotated[Positive, BeforeValidator(_decimal_amount)]
 
 
 class CommandConflict(ValueError):
@@ -181,14 +194,18 @@ COMMANDS: dict[str, Spec] = {
     "training.cancel": _spec(training.cancel_training, {"plan_id": UUID}, ownership="ownership_id"),
     "market.list": _spec(
         market.list_player,
-        {"person_id": UUID, "price": Positive},
+        {"person_id": UUID, "price": PositiveMarketAmount},
         "id",
         "status",
         ownership="ownership_id",
     ),
     "market.bid": _spec(
         market.place_bid,
-        {"auction_id": UUID, "amount": Positive},
+        {
+            "auction_id": UUID,
+            "amount": PositiveMarketAmount,
+            "expected_minimum": (PositiveMarketAmount | None, None),
+        },
         "accepted",
         "reason",
         ownership="ownership_id",
@@ -198,7 +215,13 @@ COMMANDS: dict[str, Spec] = {
     ),
     "candidate.sign": _spec(
         candidates.sign_candidate,
-        {"person_id": UUID, "quoted_fee": Nonnegative, "expected_outgoing": (UUID | None, None)},
+        {
+            "person_id": UUID,
+            "quoted_fee": MarketAmount,
+            "expected_outgoing": (UUID | None, None),
+            "expected_wage": (PositiveMarketAmount | None, None),
+            "expected_offer_at": (AwareDatetime | None, None),
+        },
         "person_id",
         ownership="ownership_id",
         with_time=True,
@@ -388,6 +411,11 @@ async def execute_command(
         raise ValueError("Unknown command")
     params = spec.model.model_validate(request.params)
     canonical = params.model_dump(mode="json")
+    # Keep the canonical payload of requests that predate quote pinning.
+    if request.kind in ("market.bid", "candidate.sign"):
+        for name in ("expected_minimum", "expected_wage", "expected_offer_at"):
+            if canonical.get(name) is None:
+                canonical.pop(name, None)
     payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"), allow_nan=False)
     digest = hashlib.sha256(payload.encode()).hexdigest()
     operation = uuid5(COMMAND_NAMESPACE, f"{telegram_id}:{request.operation_id}")

@@ -179,6 +179,7 @@ function validRoute(value) {
   if (isDevelopmentView(value.view)) return validDevelopmentRoute(value);
   if (isFinanceView(value.view)) return validFinanceRoute(value);
   if (isFacilityView(value.view)) return validFacilityRoute(value);
+  if (isMarketView(value.view)) return validMarketRoute(value);
   if (value.view === "player") {
     return typeof value.arg === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.arg)
       ? {view: "player", arg: value.arg} : null;
@@ -239,7 +240,9 @@ function setRoute(view, arg, params = {}) {
 
 function goBack() {
   if (busy) return;
-  if (facilityConfirm.open) {
+  if (marketConfirm.open) {
+    marketConfirm.close();
+  } else if (facilityConfirm.open) {
     facilityConfirm.close();
   } else if (lineupPicker.open) {
     lineupPicker.close();
@@ -291,9 +294,11 @@ function setLocale(language) {
 
 function showPanel(panel) {
   if (panel !== facilitiesPanel && facilityConfirm.open) facilityConfirm.close();
+  if (panel !== marketPanel && marketConfirm.open) marketConfirm.close();
   for (const section of [
     clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel,
     sectionPanel, developmentPanel, lineupPanel, trainingPanel, financePanel, facilitiesPanel,
+    marketPanel,
   ]) {
     section.hidden = section !== panel;
   }
@@ -431,6 +436,7 @@ function goTo(destination) {
   if (target.view === "training") return loadTraining(target.arg);
   if (isFinanceView(target.view)) return loadFinance(target);
   if (isFacilityView(target.view)) return loadFacility(target);
+  if (isMarketView(target.view)) return loadMarket(target);
   if (isDevelopmentView(target.view)) return loadDevelopment(target);
   return loadSection(target.view);
 }
@@ -876,6 +882,7 @@ if (launch) {
     else if (!trainingPanel.hidden) loadTraining(route.arg);
     else if (!financePanel.hidden) loadFinance(route);
     else if (!facilitiesPanel.hidden) loadFacility(route);
+    else if (!marketPanel.hidden) loadMarket(route);
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!matchPanel.hidden) loadMatch();
@@ -905,6 +912,7 @@ if (launch) {
   document.querySelector("#training-back").addEventListener("click", goBack);
   document.querySelector("#finance-back").addEventListener("click", goBack);
   document.querySelector("#facilities-back").addEventListener("click", goBack);
+  document.querySelector("#market-back").addEventListener("click", goBack);
   choose.addEventListener("click", chooseClub);
   sectionBack.addEventListener("click", goBack);
   entryHelp.addEventListener("click", () => loadSection("help"));

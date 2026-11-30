@@ -134,6 +134,7 @@ async def test_http_home_requires_signed_allowlisted_identity_and_serves_assets(
             "/training.js",
             "/finance.js",
             "/facilities.js",
+            "/market.js",
             "/app.css",
         ):
             assert (await client.get(path)).status == 200

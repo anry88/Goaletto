@@ -83,7 +83,7 @@ const feedbackReasons = [
 ];
 
 const relatedSections = {
-  staff: ["staff-market", "scout"], market: ["free-agents"], history: ["standings", "seasons"],
+  staff: ["staff-market", "scout"], history: ["standings", "seasons"],
   seasons: ["standings"], settings: ["country", "rename", "stars", "feedback"],
   help: ["feedback"],
 };
@@ -98,12 +98,9 @@ function overviewRows(key, d, locale) {
   const money = (value) => value == null ? "—" : n.format(BigInt(value));
   const terms = (fee, wage) => `${l.fee} ${money(fee)} · ${l.cycleWage} ${money(wage)}`;
   switch (key) {
-    case "market":
-      return (d.items ?? []).map((item) => [item.player.name, money(item.price ?? item.auction.initial_price)]);
     case "staff":
       return (d.employed ?? []).map((item) => [item[1], item[3]]);
     case "staff-market":
-    case "free-agents":
       return (d.items ?? []).map((item) => [item.person.name, terms(item.offer.fee, item.offer.weekly_rate)]);
     case "scout":
       return [

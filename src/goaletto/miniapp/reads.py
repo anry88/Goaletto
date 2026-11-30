@@ -16,7 +16,6 @@ from goaletto.application import (
     history,
     lineup,
     live_commands,
-    market,
     notification_preferences,
     scouting,
     training,
@@ -53,6 +52,7 @@ from goaletto.miniapp.commands import JSON_VALUE
 from goaletto.miniapp.facilities import load_facilities
 from goaletto.miniapp.finance import finance_read
 from goaletto.miniapp.squad import match_portrait
+from goaletto.miniapp.trades import trade_read
 from goaletto.presentation.person_names import person_name
 
 TRAINING_HISTORY_PAGE_SIZE = 10
@@ -165,6 +165,7 @@ async def load_form(
     page: int = 0,
     day: date | None = None,
     query: str = "",
+    position: str | None = None,
     object_id: UUID | None = None,
 ) -> dict[str, Any]:
     async with database.transaction() as session:
@@ -200,27 +201,16 @@ async def load_form(
                     await session.get(Manager, actor.manager_id),
                     now,
                 )
-            case "market":
-                market_screen = await market.load_market(session, actor, page, record=False)
-                value = _document(market_screen, "items", "sell_candidates")
-                value["items"] = [
-                    {
-                        "auction": _take(
-                            item.auction, "id", "person_id", "status", "ends_at", "initial_price"
-                        ),
-                        "player": _take(item.person, "id", "name", "age", "country_code"),
-                        "seller": item.seller_name,
-                        "highest": _take(item.highest, "amount"),
-                        "price": str(
-                            item.highest.amount if item.highest else item.auction.initial_price
-                        ),
-                    }
-                    for item in market_screen.items
-                ]
-                value["sell_candidates"] = [
-                    _take(person, "id", "name", "age")
-                    for _, person in market_screen.sell_candidates
-                ]
+            case "market" | "market-own" | "market-auction" | "market-history" | "free-agents":
+                value = await trade_read(
+                    session,
+                    actor,
+                    resource,
+                    page=page,
+                    query=query,
+                    position=position,
+                    object_id=object_id,
+                )
             case "academy" | "academy-history" | "academy-cohort" | "stadium":
                 value = await load_facilities(
                     session, actor, resource, page=page, object_id=object_id
@@ -246,14 +236,14 @@ async def load_form(
                     for days in SCOUT_SEARCH_DAYS
                     if scout_screen.scout is not None
                 }
-            case "staff" | "free-agents" | "staff-market":
+            case "staff" | "staff-market":
                 staff_screen = (
                     await candidates.load_club_staff(session, actor, record=False)
                     if resource == "staff"
                     else await candidates.load_candidates(
                         session,
                         actor,
-                        "player" if resource == "free-agents" else "staff",
+                        "staff",
                         record=False,
                         refresh_supply=False,
                     )

@@ -456,19 +456,17 @@ function renderPlayerActions(player) {
   const cancel = () => asLink(words.cancel, () => { contract.hidden = true; });
   if (player.sale_minimum != null) {
     actions.append(asLink(words.sellOpen, () => {
-      const amount = document.createElement("input");
-      amount.type = "number";
-      amount.inputMode = "numeric";
-      amount.min = player.sale_minimum;
-      amount.step = "1";
-      amount.max = Number.MAX_SAFE_INTEGER;
-      amount.required = true;
+      const amount = moneyInput("");
       const label = developmentElement("label", words.price);
       label.append(amount);
       const minimum = `${words.minimum} · ${new Intl.NumberFormat(locale).format(player.sale_minimum)}`;
       display(label, developmentElement("p", minimum, "player-meta"), asLink(words.sell, () => {
-        if (!amount.reportValidity()) return;
-        sendCommand("market.list", {person_id: id, price: amount.valueAsNumber}, ownerId,
+        const price = marketAmount(amount.value, player.sale_minimum, player.sale_maximum);
+        if (!price) {
+          note.textContent = marketWords[locale].invalid;
+          return;
+        }
+        sendCommand("market.list", {person_id: id, price}, ownerId,
           () => display(developmentElement("p", words.listed)),
           () => { note.textContent = words.sellUnavailable; });
       }), cancel());
