@@ -35,6 +35,7 @@ const sectionNote = document.querySelector("#section-note");
 const sectionDetails = document.querySelector("#section-details");
 const connectionNotice = document.querySelector("#connection-notice");
 const entryHelp = document.querySelector("#entry-help");
+const entryStars = document.querySelector("#entry-stars");
 const feedbackComment = document.querySelector("#feedback-comment");
 const feedbackText = document.querySelector("#feedback-text");
 const hasSection = (view) => Object.prototype.hasOwnProperty.call(sectionTitles, view);
@@ -181,6 +182,7 @@ function validRoute(value) {
   if (isFacilityView(value.view)) return validFacilityRoute(value);
   if (isMarketView(value.view)) return validMarketRoute(value);
   if (isTournamentView(value.view)) return validTournamentRoute(value);
+  if (isSettingsView(value.view)) return validSettingsRoute(value);
   if (isStaffView(value.view)) return validStaffRoute(value);
   if (value.view === "player") {
     return typeof value.arg === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.arg)
@@ -313,6 +315,8 @@ function showNotice(key) {
   showPanel(notice);
   choose.hidden = key !== "noClub" && key !== "taken";
   entryHelp.hidden = !launch || key === "loading";
+  entryStars.hidden = !launch || key !== "noClub";
+  entryStars.textContent = sectionTitle("stars", locale);
   if (!ownerId) telegram?.BackButton?.hide();
   statusLine.textContent = languages[locale][key];
 }
@@ -357,6 +361,13 @@ async function request(path, render, payload, reject) {
       cache: "no-store",
       signal: controller.signal,
     });
+    if (reject && payload && response.status === 403) {
+      const detail = await response.clone().json().catch(() => null);
+      if (detail?.error === "command_denied") {
+        reject(response.status, detail);
+        return;
+      }
+    }
     if (response.status === 401 || response.status === 403) {
       refresh.hidden = true;
       showNotice(response.status === 401 ? "expired" : "denied");
@@ -443,6 +454,7 @@ function goTo(destination) {
   if (isFacilityView(target.view)) return loadFacility(target);
   if (isMarketView(target.view)) return loadMarket(target);
   if (isTournamentView(target.view)) return loadTournament(target);
+  if (isSettingsView(target.view)) return loadSettings(target);
   if (isStaffView(target.view)) return loadStaff(target);
   if (isDevelopmentView(target.view)) return loadDevelopment(target);
   return loadSection(target.view);
@@ -784,15 +796,7 @@ function renderOverview(view, data, unavailable = false) {
       sectionActions.append(reportLink(label, tier, {view: "history", arg: season.season_id}));
     }
   }
-  if (view === "settings" && ownerId && !unavailable) {
-    const targetLocale = locale === "en" ? "ru" : "en";
-    sectionActions.append(asLink(targetLocale === "en" ? "Switch to English" : "Перейти на русский", () => {
-      sendCommand("settings.language", {desired: targetLocale}, ownerId, (result) => {
-        setLocale(result.locale);
-        setTimeout(() => loadSection("settings"), 0);
-      });
-    }));
-  }
+
 }
 
 function loadSection(view) {
@@ -924,6 +928,7 @@ if (launch) {
   choose.addEventListener("click", chooseClub);
   sectionBack.addEventListener("click", goBack);
   entryHelp.addEventListener("click", () => loadSection("help"));
+  entryStars.addEventListener("click", () => goTo({view:"stars"}));
   telegram.BackButton?.onClick(goBack);
   document.querySelector("#feedback-send").addEventListener("click", () => {
     if (feedbackId && feedbackText.value.trim()) {

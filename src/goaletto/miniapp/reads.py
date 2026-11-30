@@ -4,6 +4,7 @@ from dataclasses import fields
 from datetime import UTC, date, datetime, time
 from typing import Any
 from uuid import UUID
+from zoneinfo import available_timezones
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,17 +35,15 @@ from goaletto.domain.training import LEGACY_SPECIALISTS, SPECIALISTS, Focus, Int
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import (
     Manager,
-    PaySupportRequest,
     Person,
     Player,
-    StarOrder,
-    StarPayment,
     TrainingPlan,
 )
 from goaletto.miniapp.auth import read_actor
 from goaletto.miniapp.commands import JSON_VALUE
 from goaletto.miniapp.facilities import load_facilities
 from goaletto.miniapp.finance import finance_read
+from goaletto.miniapp.settings import country_options, stars_history
 from goaletto.miniapp.squad import match_portrait
 from goaletto.miniapp.staff import load_staff_resource
 from goaletto.miniapp.tournaments import load_tournament
@@ -164,6 +163,11 @@ async def load_form(
     position: str | None = None,
     object_id: UUID | None = None,
 ) -> dict[str, Any]:
+    if resource == "stars":
+        async with database.transaction() as session:
+            stars_data = await stars_history(session, telegram_id, now, page)
+        serialized_stars: dict[str, Any] = JSON_VALUE.dump_python(stars_data, mode="json")
+        return serialized_stars
     async with database.transaction() as session:
         actor = await read_actor(session, telegram_id, now)
         match resource:
@@ -239,8 +243,11 @@ async def load_form(
                     "manager_id",
                     "telegram_id",
                 )
+                value["zones"] = sorted(available_timezones())
             case "country":
                 value = _document(await club_country.screen(session, actor, record=False))
+                manager = await session.get(Manager, actor.manager_id)
+                value["countries"] = country_options(manager.locale if manager else "ru")
             case "rename":
                 value = _document(await club_rename.screen(session, actor))
             case "training-history":
@@ -281,52 +288,6 @@ async def load_form(
                     "due_at": plan.due_at,
                     "applied_at": plan.applied_at,
                     "zone": manager.timezone_name if manager else "UTC",
-                }
-            case "stars":
-                orders = (
-                    await session.scalars(
-                        select(StarOrder)
-                        .where(StarOrder.payer_id == telegram_id)
-                        .order_by(StarOrder.created_at.desc(), StarOrder.id)
-                        .offset(page * 10)
-                        .limit(11)
-                    )
-                ).all()
-                payments = (
-                    await session.scalars(
-                        select(StarPayment)
-                        .where(StarPayment.payer_id == telegram_id)
-                        .order_by(StarPayment.received_at.desc(), StarPayment.id)
-                        .offset(page * 10)
-                        .limit(11)
-                    )
-                ).all()
-                support = (
-                    await session.scalars(
-                        select(PaySupportRequest).where(
-                            PaySupportRequest.payer_id == telegram_id,
-                            PaySupportRequest.payment_id.in_([payment.id for payment in payments]),
-                        )
-                    )
-                ).all()
-                by_payment = {row.payment_id: row for row in support}
-                value = {
-                    "page": page,
-                    "has_next": len(orders) > 10 or len(payments) > 10,
-                    "orders": [
-                        _take(row, "id", "product", "amount", "status", "expires_at")
-                        for row in orders[:10]
-                    ],
-                    "payments": [
-                        {
-                            **(
-                                _take(row, "id", "product", "amount", "received_at", "refunded_at")
-                                or {}
-                            ),
-                            "support": _take(by_payment.get(row.id), "id", "status"),
-                        }
-                        for row in payments[:10]
-                    ],
                 }
             case "history":
                 value = _document(

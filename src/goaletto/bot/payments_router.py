@@ -23,6 +23,7 @@ from goaletto.application.game_actions import actor_for
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import StarPayment
 from goaletto.presentation.i18n import tr
+from goaletto.presentation.stars import invoice_copy
 
 router = Router(name="stars-payments")
 
@@ -56,15 +57,7 @@ async def buy(
             tr("Покупка уже доступна или кнопка устарела. Откройте /settings.")
         )
         return
-    title = tr("Переименование клуба") if product == "rename" else tr("👑 VIP статус")
-    description = (
-        tr("Одно переименование клуба в межсезонье. В запасе может быть только одно.")
-        if product == "rename"
-        else tr(
-            "Видимый другим статус клуба и способ поддержать проект. "
-            "В межсезонье позволяет переименовать клуб. Срок — один календарный месяц."
-        )
-    )
+    title, description = invoice_copy(product)
     assert query.bot is not None
     await query.bot.send_invoice(
         chat_id=query.from_user.id,

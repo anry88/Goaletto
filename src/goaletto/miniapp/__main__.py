@@ -31,6 +31,9 @@ def main() -> None:
     parser.add_argument("--riverking-config", required=True, type=Path)
     parser.add_argument("--port", default=18766, type=int)
     parser.add_argument("--public-url", help="HTTPS origin for the test bot's chat buttons")
+    parser.add_argument(
+        "--enable-stars", action="store_true", help="Enable live Stars for this test bot"
+    )
     args = parser.parse_args()
     try:
         config = dict(
@@ -77,21 +80,40 @@ def main() -> None:
         secret = environ.get("GOALETTO_MINIAPP_WEBHOOK_SECRET", "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", secret):
             parser.error("Set GOALETTO_MINIAPP_WEBHOOK_SECRET to a strong Telegram webhook secret")
-    app = create_app(database, token=token, allowed_ids=allowed_ids, public_origin=public_url)
-    if public_url:
+    payment_support = bool(
+        public_url and settings.payments_admin_chat_id and settings.outbox_enabled
+    )
+    if args.enable_stars and (not payment_support or not settings.payments_enabled):
+        parser.error(
+            "Stars requires a public webhook, enabled payments, payment support and outbox"
+        )
+    bot = (
+        Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML)) if public_url else None
+    )
+    app = create_app(
+        database,
+        token=token,
+        allowed_ids=allowed_ids,
+        public_origin=public_url,
+        invoice_bot=bot if args.enable_stars else None,
+        payment_support_enabled=payment_support,
+    )
+    if public_url and bot is not None:
         logging.basicConfig(level=logging.INFO)
         register_chat(
             app,
-            bot=Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML)),
+            bot=bot,
             public_url=public_url + "/",
             secret=secret,
             allowed_ids=allowed_ids,
+            payments_admin_chat_id=settings.payments_admin_chat_id if payment_support else 0,
             dispatcher=build_dispatcher(
                 database,
                 game_enabled=True,
                 allowed_telegram_ids=allowed_ids,
                 internal_telegram_ids=allowed_ids,
-                payments_enabled=False,
+                payments_enabled=args.enable_stars,
+                payments_admin_chat_id=settings.payments_admin_chat_id if payment_support else 0,
             ),
         )
 

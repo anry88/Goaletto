@@ -311,7 +311,12 @@ COMMANDS: dict[str, Spec] = {
         ownership="ownership_id",
     ),
     "club.rename.submit": _spec(
-        club_rename.submit, {"value": ShortText}, "state", "draft_id", "candidate", "name"
+        club_rename.submit,
+        {"value": ShortText, "expected_draft_id": (UUID | None, None)},
+        "state",
+        "draft_id",
+        "candidate",
+        "name",
     ),
     "settings.kickoff": _spec(
         kickoff_preferences.set_kickoff_preference,
@@ -414,6 +419,8 @@ async def execute_command(
     params = spec.model.model_validate(request.params)
     canonical = params.model_dump(mode="json")
     # Keep the canonical payload of requests that predate quote pinning.
+    if request.kind == "club.rename.submit" and canonical.get("expected_draft_id") is None:
+        canonical.pop("expected_draft_id", None)
     if request.kind in ("market.bid", "candidate.sign"):
         for name in ("expected_minimum", "expected_wage", "expected_offer_at"):
             if canonical.get(name) is None:

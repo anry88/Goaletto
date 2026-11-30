@@ -12,6 +12,8 @@ from time import monotonic
 from typing import Literal, TypedDict
 from uuid import UUID, uuid4
 
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
 from aiogram.utils.web_app import WebAppUser
 from aiohttp import web
 from pydantic import ValidationError
@@ -23,6 +25,7 @@ from goaletto.application.game_actions import Actor, PermissionDenied, owned_clu
 from goaletto.application.lineup import LineupLocked, LineupStale
 from goaletto.application.live_commands import CommandUnavailable
 from goaletto.application.onboarding import ClubUnavailable
+from goaletto.domain.club_names import InvalidClubName
 from goaletto.domain.lineup import LineupInvalid
 from goaletto.domain.nationalities import flag
 from goaletto.infrastructure.database import Database
@@ -37,6 +40,7 @@ from goaletto.miniapp.commands import (
     execute_command,
 )
 from goaletto.miniapp.entry import list_offers, prepare_entry, select_club
+from goaletto.miniapp.payments import invoice_for_order
 from goaletto.miniapp.reads import load_form
 from goaletto.miniapp.squad import load_player, load_squad
 from goaletto.portraits.club_kit import render_club_kit
@@ -111,7 +115,13 @@ def club_summary(card: ClubCard) -> ClubSummary:
 
 
 def create_app(
-    database: Database, *, token: str, allowed_ids: frozenset[int], public_origin: str | None = None
+    database: Database,
+    *,
+    token: str,
+    allowed_ids: frozenset[int],
+    public_origin: str | None = None,
+    invoice_bot: Bot | None = None,
+    payment_support_enabled: bool = False,
 ) -> web.Application:
     if not token or not allowed_ids:
         raise ValueError("Mini App requires a test bot token and a nonempty tester allowlist")
@@ -345,9 +355,17 @@ def create_app(
             return error("invalid_command", 400)
         if intent.kind not in COMMANDS:
             return error("unknown_command", 400)
+        if intent.kind == "stars.order" and invoice_bot is None:
+            return error("payments_disabled", 409)
+        if intent.kind == "stars.support" and not payment_support_enabled:
+            return error("support_disabled", 409)
         try:
             async with asyncio.timeout(15):
                 result = await execute_command(database, user.id, intent)
+                if intent.kind == "stars.order" and invoice_bot is not None:
+                    result = await invoice_for_order(
+                        database, invoice_bot, user.id, UUID(result["id"])
+                    )
         except ValidationError:
             return error("invalid_command", 400)
         except StaleOwnership:
@@ -358,6 +376,12 @@ def create_app(
             return error("stale_version", 409)
         except (LineupLocked, CommandUnavailable):
             return error("deadline_or_window", 409)
+        except InvalidClubName as exc:
+            return web.json_response(
+                {"error": "invalid_club_name", "reason": str(exc)},
+                status=409,
+                headers=RESPONSE_HEADERS,
+            )
         except LineupInvalid as exc:
             return web.json_response(
                 {"error": "command_unavailable", "reason": exc.code},
@@ -368,7 +392,7 @@ def create_app(
             return error("command_denied", 403)
         except ValueError:
             return error("command_unavailable", 409)
-        except (OSError, SQLAlchemyError, TimeoutError) as exc:
+        except (OSError, SQLAlchemyError, TelegramAPIError, TimeoutError) as exc:
             logger.warning("Mini App command unavailable (%s)", type(exc).__name__)
             return error("unavailable", 503)
         return web.json_response(
@@ -409,6 +433,9 @@ def create_app(
         except (OSError, SQLAlchemyError, TimeoutError) as exc:
             logger.warning("Mini App form unavailable (%s)", type(exc).__name__)
             return error("unavailable", 503)
+        if request.match_info["resource"] == "stars":
+            result["checkout_enabled"] = invoice_bot is not None
+            result["support_enabled"] = payment_support_enabled
         return web.json_response(result, headers=RESPONSE_HEADERS)
 
     async def assets(request: web.Request) -> web.Response:
@@ -424,6 +451,7 @@ def create_app(
             "/facilities.js": ("facilities.js", "text/javascript"),
             "/management.js": ("management.js", "text/javascript"),
             "/tournaments.js": ("tournaments.js", "text/javascript"),
+            "/settings.js": ("settings.js", "text/javascript"),
             "/staff.js": ("staff.js", "text/javascript"),
             "/market.js": ("market.js", "text/javascript"),
             "/app.css": ("app.css", "text/css"),
@@ -448,6 +476,7 @@ def create_app(
     app.router.add_get("/management.js", assets)
     app.router.add_get("/staff.js", assets)
     app.router.add_get("/tournaments.js", assets)
+    app.router.add_get("/settings.js", assets)
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)

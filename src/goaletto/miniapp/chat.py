@@ -51,6 +51,7 @@ def register_chat(
     secret: str,
     allowed_ids: frozenset[int],
     dispatcher: Dispatcher | None = None,
+    payments_admin_chat_id: int = 0,
 ) -> None:
     expected = secret.encode()
 
@@ -72,6 +73,30 @@ def register_chat(
             update = Update.model_validate(await request.json())
         except ValueError:
             return web.Response(status=400)
+        payment_message = update.message
+        if dispatcher is not None and (
+            update.pre_checkout_query is not None
+            or (
+                payment_message is not None
+                and (
+                    (
+                        payment_message.chat.type == ChatType.PRIVATE
+                        and (payment_message.successful_payment or payment_message.refunded_payment)
+                    )
+                    or (
+                        payment_message.chat.id == payments_admin_chat_id
+                        and (payment_message.text or "").split(" ", 1)[0].split("@")[0]
+                        in {"/refund", "/reject", "/ask"}
+                    )
+                )
+            )
+        ):
+            try:
+                await dispatcher.feed_update(bot, update, miniapp_start_url=public_url)
+            except TelegramAPIError as exc:
+                logger.warning("Test payment update unavailable (%s)", type(exc).__name__)
+                return web.Response(status=503)
+            return web.Response()
         callback = update.callback_query
         message = update.message or (callback.message if callback else None)
         sender = (

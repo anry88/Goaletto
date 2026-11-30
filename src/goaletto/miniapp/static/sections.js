@@ -86,7 +86,7 @@ const feedbackReasons = [
 
 const relatedSections = {
   history: ["standings", "seasons"],
-  seasons: ["standings"], settings: ["country", "rename", "stars", "feedback"],
+  seasons: ["standings"],
   help: ["feedback"],
 };
 
@@ -99,14 +99,6 @@ function overviewRows(key, d, locale) {
   switch (key) {
     case "seasons":
       return (d.entries ?? []).map((item) => [`${l.season} ${item.number}`, d.tier ?? item.tier]);
-    case "settings":
-      return [[l.language, d.locale === "en" ? "English" : "Русский"], [l.timeZone, d.timezone_name], [l.reminders, d.reminders_enabled ? l.yes : l.no]];
-    case "country":
-      return [[sectionTitle("country", locale), d.country_code ?? l.noCountry]];
-    case "rename":
-      return [[l.name, d.name]];
-    case "stars":
-      return (d.payments ?? []).map((item) => [item.product === "vip" ? "VIP" : sectionTitle("rename", locale), `${item.amount} Stars`]);
     default:
       return [];
   }

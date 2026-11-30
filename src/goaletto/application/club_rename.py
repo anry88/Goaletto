@@ -121,7 +121,9 @@ async def action(
     return await screen(session, actor)
 
 
-async def submit(session: AsyncSession, actor: Actor, value: str) -> RenameScreen:
+async def submit(
+    session: AsyncSession, actor: Actor, value: str, *, expected_draft_id: UUID | None = None
+) -> RenameScreen:
     view = await screen(session, actor)
     row = await session.get(ClubNameChoice, view.ownership_id)
     assert row is not None
@@ -130,6 +132,8 @@ async def submit(session: AsyncSession, actor: Actor, value: str) -> RenameScree
         if old.ownership_id != view.ownership_id or old.value != value:
             raise PermissionDenied("Name input operation reused")
         return view
+    if expected_draft_id is not None and row.draft_id != expected_draft_id:
+        raise PermissionDenied("Stale name input")
     if not view.allowed or row.state != "input":
         raise PermissionDenied("Name input is not open")
     name = validate_name(value)

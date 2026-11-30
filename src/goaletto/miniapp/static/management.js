@@ -5,10 +5,10 @@ const managementConfirm = document.querySelector("#management-confirm");
 const managementWords = {
   ru: {back:"← Назад", confirm:"Подтвердить", cancel:"Назад",
     changed:"Условия изменились или действие недоступно. Обнови экран.",
-    refresh:"Обновить", saved:"Изменения сохранены."},
+    invalid:"Проверь введённые данные.", refresh:"Обновить", saved:"Изменения сохранены."},
   en: {back:"← Back", confirm:"Confirm", cancel:"Back",
     changed:"Terms changed or the action is unavailable. Refresh the screen.",
-    refresh:"Refresh", saved:"Changes saved."},
+    invalid:"Check the entered information.", refresh:"Refresh", saved:"Changes saved."},
 };
 
 function managementFrame(target, title, note = "") {
@@ -28,16 +28,18 @@ function managementMessage(note) {
   managementNotice.hidden = !note;
 }
 
-function managementDialog(data, {title, rows, hint, kind, params, done, input}) {
+function managementDialog(data, {title, rows, hint, kind, params, done, input, rejected, confirm}) {
   const words = managementWords[locale];
   document.querySelector("#management-confirm-title").textContent = title;
   const body = document.querySelector("#management-confirm-content");
   const status = developmentElement("p", "", "player-meta");
   status.setAttribute("role", "status");
-  const save = asLink(words.confirm, async () => {
+  const save = asLink(confirm ?? words.confirm, async () => {
+    const payload = typeof params === "function" ? params() : params;
+    if (!payload) { status.textContent = words.invalid; return; }
     let outcome;
-    await sendCommand(kind, params, data.ownership_id, (result) => { outcome = result; },
-      () => { status.textContent = words.changed; });
+    await sendCommand(kind, payload, data.ownership_id, (result) => { outcome = result; },
+      (_status, error) => { status.textContent = rejected?.(error) ?? words.changed; });
     if (outcome !== undefined) {
       managementConfirm.close();
       await done(outcome);
