@@ -17,6 +17,11 @@ const squadPanel = document.querySelector("#squad-panel");
 const playerPanel = document.querySelector("#player-panel");
 const squadBack = document.querySelector("#squad-back");
 const playerBack = document.querySelector("#player-back");
+const openCalendar = document.querySelector("#open-calendar");
+const calendarPanel = document.querySelector("#calendar-panel");
+const calendarBack = document.querySelector("#calendar-back");
+const calendarPrev = document.querySelector("#calendar-prev");
+const calendarNext = document.querySelector("#calendar-next");
 
 const languages = {
   ru: {
@@ -41,6 +46,16 @@ const languages = {
     supporters: "Болельщики",
     capacity: "Места на стадионе",
     squad: "Состав",
+    calendar: "Календарь",
+    calendarZone: "Дни по UTC. Время событий",
+    previous: "← Предыдущие дни",
+    following: "Следующие дни →",
+    noEvents: "Событий нет",
+    unknownOpponent: "Соперник не определён",
+    competitions: {league: "Лига", cup: "Кубок", champions: "Кубок чемпионов", friendly: "Товарищеский матч", training: "Тренировка"},
+    statuses: {finished: "Завершён", applied: "Проведена", live: "Идёт", paused: "Приостановлен"},
+    aggregate: "Общий счёт",
+    penalties: "Пенальти",
     clubBack: "← Клуб",
     squadBack: "← Состав",
     formation: "Схема",
@@ -84,6 +99,16 @@ const languages = {
     supporters: "Supporters",
     capacity: "Stadium seats",
     squad: "Squad",
+    calendar: "Calendar",
+    calendarZone: "Days in UTC. Event times",
+    previous: "← Previous days",
+    following: "Next days →",
+    noEvents: "No events",
+    unknownOpponent: "Opponent to be confirmed",
+    competitions: {league: "League", cup: "Cup", champions: "Champions Cup", friendly: "Friendly", training: "Training"},
+    statuses: {finished: "Finished", applied: "Completed", live: "Live", paused: "Paused"},
+    aggregate: "Aggregate",
+    penalties: "Penalties",
     clubBack: "← Club",
     squadBack: "← Squad",
     formation: "Formation",
@@ -112,6 +137,7 @@ let busy = false;
 let page = 1;
 let selected = null;
 let currentPlayer = null;
+let calendarPage = 1;
 
 function setLocale(language) {
   locale = language;
@@ -129,10 +155,14 @@ function setLocale(language) {
   openSquad.textContent = words.squad;
   squadBack.textContent = words.clubBack;
   playerBack.textContent = words.squadBack;
+  openCalendar.textContent = words.calendar;
+  calendarBack.textContent = words.clubBack;
+  calendarPrev.textContent = words.previous;
+  calendarNext.textContent = words.following;
 }
 
 function showPanel(panel) {
-  for (const section of [clubPanel, notice, selection, squadPanel, playerPanel]) {
+  for (const section of [clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel]) {
     section.hidden = section !== panel;
   }
 }
@@ -296,7 +326,21 @@ function renderSquad(data) {
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "offer";
+      button.className = "offer squad-member";
+      const avatar = document.createElement("span");
+      avatar.className = "squad-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      if (member.thumbnail_webp) {
+        const image = document.createElement("img");
+        image.alt = "";
+        image.width = 44;
+        image.height = 44;
+        image.loading = "lazy";
+        image.decoding = "async";
+        image.src = `data:image/webp;base64,${member.thumbnail_webp}`;
+        avatar.append(image);
+      }
+      const details = document.createElement("span");
       const name = document.createElement("strong");
       name.textContent = member.name;
       const info = document.createElement("span");
@@ -308,7 +352,8 @@ function renderSquad(data) {
         `${words.energy} ${percent(member.energy)}`,
         member.injured ? words.injured : "", member.status === "last_season" ? words.lastSeason : "",
       ].filter(Boolean).join(" · ");
-      button.append(name, info);
+      details.append(name, info);
+      button.append(avatar, details);
       button.addEventListener("click", () => loadPlayer(member.id));
       item.append(button);
       list.append(item);
@@ -355,6 +400,67 @@ function loadPlayer(id) {
   });
 }
 
+function renderCalendar(data) {
+  const words = languages[locale];
+  calendarPage = data.page;
+  document.querySelector("#calendar-title").textContent = words.calendar;
+  document.querySelector("#calendar-zone").textContent = `${words.calendarZone} · ${data.zone}`;
+  const target = document.querySelector("#calendar-days");
+  target.replaceChildren();
+  const dates = new Intl.DateTimeFormat(locale, {
+    weekday: "short", day: "numeric", month: "long", timeZone: "UTC",
+  });
+  for (const day of data.days) {
+    const group = document.createElement("section");
+    group.className = "calendar-day";
+    const date = document.createElement("h2");
+    date.textContent = dates.format(new Date(day.day));
+    group.append(date);
+    if (!day.events.length) {
+      const empty = document.createElement("p");
+      empty.className = "player-meta";
+      empty.textContent = words.noEvents;
+      group.append(empty);
+    }
+    for (const event of day.events) {
+      const item = document.createElement("article");
+      item.className = "calendar-event";
+      const label = document.createElement("p");
+      label.className = "player-meta";
+      label.textContent = [words.competitions[event.competition], words.statuses[event.status]]
+        .filter(Boolean).join(" · ");
+      const heading = document.createElement("strong");
+      const home = event.home ?? words.unknownOpponent;
+      const away = event.away ?? words.unknownOpponent;
+      heading.textContent = event.competition === "training"
+        ? words.competitions.training
+        : `${home} ${event.score ? event.score.join(":") : "—"} ${away}`;
+      if (event.competition === "training") {
+        label.textContent = words.statuses[event.status] ?? "";
+      }
+      const meta = document.createElement("p");
+      meta.className = "player-meta";
+      meta.textContent = [
+        event.kickoff,
+        event.aggregate ? `${words.aggregate} ${event.aggregate.join(":")}` : "",
+        event.penalties ? `${words.penalties} ${event.penalties.join(":")}` : "",
+      ].filter(Boolean).join(" · ");
+      if (label.textContent) item.append(label);
+      item.append(heading);
+      if (meta.textContent) item.append(meta);
+      group.append(item);
+    }
+    target.append(group);
+  }
+  calendarPrev.hidden = data.page <= 1;
+  calendarNext.hidden = data.page >= data.pages;
+  showPanel(calendarPanel);
+}
+
+function loadCalendar(page) {
+  return request(`/api/v1/calendar?page=${page}`, renderCalendar);
+}
+
 setLocale(locale);
 if (launch) {
   telegram.ready();
@@ -363,10 +469,15 @@ if (launch) {
   refresh.addEventListener("click", () => {
     if (!playerPanel.hidden && currentPlayer) loadPlayer(currentPlayer);
     else if (!squadPanel.hidden) loadSquad();
+    else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!selection.hidden) loadOffers(page);
     else loadHome();
   });
   openSquad.addEventListener("click", loadSquad);
+  openCalendar.addEventListener("click", () => loadCalendar(1));
+  calendarBack.addEventListener("click", loadHome);
+  calendarPrev.addEventListener("click", () => loadCalendar(calendarPage - 1));
+  calendarNext.addEventListener("click", () => loadCalendar(calendarPage + 1));
   squadBack.addEventListener("click", loadHome);
   playerBack.addEventListener("click", loadSquad);
   choose.addEventListener("click", () => loadOffers(1));
@@ -376,7 +487,7 @@ if (launch) {
     if (selected) request("/api/v1/clubs/claim", renderHome, selected);
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && selection.hidden && squadPanel.hidden && playerPanel.hidden) {
+    if (document.visibilityState === "visible" && (notice.hidden === false || clubPanel.hidden === false)) {
       loadHome();
     }
   });

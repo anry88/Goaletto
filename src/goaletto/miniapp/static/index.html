@@ -36,7 +36,10 @@
             <dd id="capacity"></dd>
           </div>
         </dl>
-        <button id="open-squad" class="action section-action" type="button">Состав</button>
+        <nav class="club-actions">
+          <button id="open-squad" class="action" type="button">Состав</button>
+          <button id="open-calendar" class="action" type="button">Календарь</button>
+        </nav>
       </section>
 
       <section class="notice" aria-labelledby="notice-title">
@@ -75,6 +78,16 @@
         <dl id="player-skills" class="player-details"></dl>
         <h2 id="experience-title"></h2>
         <dl id="player-experience" class="player-details"></dl>
+      </section>
+      <section id="calendar-panel" hidden>
+        <button id="calendar-back" class="text-button" type="button"></button>
+        <h1 id="calendar-title"></h1>
+        <p id="calendar-zone" class="player-meta"></p>
+        <div id="calendar-days"></div>
+        <div class="calendar-nav">
+          <button id="calendar-prev" class="text-button" type="button" hidden></button>
+          <button id="calendar-next" class="text-button" type="button" hidden></button>
+        </div>
       </section>
     </main>
   </body>

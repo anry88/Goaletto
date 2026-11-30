@@ -1,9 +1,15 @@
 """Authenticate the signed Telegram launch before reading any game data."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl
+from uuid import uuid4
 
 from aiogram.utils.web_app import WebAppUser, safe_parse_webapp_init_data
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from goaletto.application.game_actions import Actor, PermissionDenied
+from goaletto.infrastructure.models import Manager
 
 AUTH_MAX_AGE = timedelta(hours=1)
 CLOCK_SKEW = timedelta(seconds=30)
@@ -30,3 +36,10 @@ def telegram_user(authorization: str, token: str, *, now: float) -> WebAppUser |
     ):
         return None
     return user
+
+
+async def read_actor(session: AsyncSession, telegram_id: int, now: datetime) -> Actor:
+    manager = await session.scalar(select(Manager).where(Manager.telegram_id == telegram_id))
+    if manager is None:
+        raise PermissionDenied("Manager has no club")
+    return Actor(manager.id, manager.telegram_id, None, uuid4(), now)

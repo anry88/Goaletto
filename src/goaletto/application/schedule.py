@@ -125,6 +125,7 @@ async def load_schedule(
     *,
     ownership_id: UUID | None = None,
     competition: str | None = None,
+    record: bool = True,
 ) -> ScheduleScreen:
     owner, club = await owned_club(session, actor)
     if ownership_id is not None and owner.id != ownership_id:
@@ -329,9 +330,10 @@ async def load_schedule(
         days.append(
             ScheduleDay(day, phase, cycle.index + 1, tuple(e for e in entries if e.day == day))
         )
-    await user_effect(
-        session, actor, "club_opened", Surface.CALENDAR, ownership=owner, club_id=club.id
-    )
+    if record:
+        await user_effect(
+            session, actor, "club_opened", Surface.CALENDAR, ownership=owner, club_id=club.id
+        )
     return ScheduleScreen(
         owner.id,
         club.name,

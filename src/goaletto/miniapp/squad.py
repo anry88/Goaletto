@@ -3,16 +3,18 @@
 import asyncio
 from base64 import b64encode
 from datetime import datetime
+from functools import lru_cache
 from io import BytesIO
-from uuid import UUID, uuid4
+from uuid import UUID
 
+from PIL import Image
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from goaletto.application.club_view import PlayerCard, get_player_card, get_squad_page
-from goaletto.application.game_actions import Actor, PermissionDenied
+from goaletto.application.club_view import get_player_card, get_squad_page
+from goaletto.application.game_actions import PermissionDenied
 from goaletto.infrastructure.database import Database
-from goaletto.infrastructure.models import Manager, SalaryContract
+from goaletto.infrastructure.models import AppearanceIdentity, Person, SalaryContract
+from goaletto.miniapp.auth import read_actor
 from goaletto.portraits.whole import WholePortraitRecipe, recipe_for_age, render_whole
 from goaletto.presentation.person_names import person_name
 
@@ -30,53 +32,78 @@ PLAYER_SKILLS = (
 )
 
 
-async def _actor(session: AsyncSession, telegram_id: int, now: datetime) -> Actor:
-    manager = await session.scalar(select(Manager).where(Manager.telegram_id == telegram_id))
-    if manager is None:
-        raise PermissionDenied("Manager has no club")
-    return Actor(manager.id, manager.telegram_id, None, uuid4(), now)
-
-
 async def load_squad(database: Database, telegram_id: int, now: datetime) -> dict[str, object]:
     async with database.transaction() as session:
         roster = await get_squad_page(
-            session, await _actor(session, telegram_id, now), 1, record=False
+            session, await read_actor(session, telegram_id, now), 1, record=False
         )
-        return {
-            "club": roster.club.name,
-            "formation": roster.formation,
-            "players": [
-                {
-                    "id": str(member.person_id),
-                    "name": person_name(member),
-                    "position": member.position,
-                    "slot_position": member.slot_position,
-                    "slot": member.slot,
-                    "age": member.age,
-                    "form": member.form,
-                    "energy": member.energy_bps / 100,
-                    "status": member.status,
-                    "injured": member.injured,
-                }
-                for member in roster.members
-            ],
+        rows = await session.execute(
+            select(
+                Person.id,
+                Person.appearance_identity_id,
+                Person.appearance_variant_id,
+                AppearanceIdentity.catalog_version,
+            )
+            .join(AppearanceIdentity, AppearanceIdentity.id == Person.appearance_identity_id)
+            .where(Person.id.in_([member.person_id for member in roster.members]))
+        )
+        recipes = {
+            person_id: WholePortraitRecipe(version, identity, variant)
+            for person_id, identity, variant, version in rows
         }
 
+    def build_players() -> list[dict[str, object]]:
+        return [
+            {
+                "id": str(member.person_id),
+                "name": person_name(member),
+                "position": member.position,
+                "slot_position": member.slot_position,
+                "slot": member.slot,
+                "age": member.age,
+                "form": member.form,
+                "energy": member.energy_bps / 100,
+                "status": member.status,
+                "injured": member.injured,
+                "thumbnail_webp": _portrait(
+                    recipes[member.person_id],
+                    member.age,
+                    roster.club.kit_primary,
+                    roster.club.kit_secondary,
+                    thumbnail=True,
+                )
+                if member.person_id in recipes
+                else None,
+            }
+            for member in roster.members
+        ]
 
-def _portrait(card: PlayerCard) -> str | None:
+    return {
+        "club": roster.club.name,
+        "formation": roster.formation,
+        "players": await asyncio.to_thread(build_players),
+    }
+
+
+@lru_cache(maxsize=256)
+def _portrait(
+    recipe: WholePortraitRecipe,
+    age: int,
+    kit_primary: str,
+    kit_secondary: str,
+    *,
+    thumbnail: bool = False,
+) -> str | None:
     try:
-        recipe = recipe_for_age(
-            WholePortraitRecipe(
-                card.catalog_version, card.appearance_identity_id, card.appearance_variant_id
-            ),
-            bank="players",
-            age=card.age,
-        )
-        result = render_whole(
-            recipe, kit_primary=card.kit_primary, kit_secondary=card.kit_secondary, size=96
-        )
+        recipe = recipe_for_age(recipe, bank="players", age=age)
+        result = render_whole(recipe, kit_primary=kit_primary, kit_secondary=kit_secondary, size=96)
         buffer = BytesIO()
-        result.save(buffer, format="PNG")
+        if thumbnail:
+            result.resize((64, 64), Image.Resampling.LANCZOS).save(
+                buffer, format="WEBP", quality=78
+            )
+        else:
+            result.save(buffer, format="PNG")
     except (OSError, ValueError):
         return None
     return b64encode(buffer.getvalue()).decode("ascii")
@@ -87,7 +114,7 @@ async def load_player(
 ) -> dict[str, object]:
     async with database.transaction() as session:
         card = await get_player_card(
-            session, await _actor(session, telegram_id, now), person_id, record=False
+            session, await read_actor(session, telegram_id, now), person_id, record=False
         )
         if card.club_id is None:
             raise PermissionDenied("Player is outside the current squad")
@@ -121,5 +148,13 @@ async def load_player(
         "salary": str(salary) if salary is not None else None,
         "skills": {key: getattr(card, key) for key in PLAYER_SKILLS},
         "experience": {key: experience.get(key, 0) / 10_000 for key in visible_positions},
-        "portrait_png": await asyncio.to_thread(_portrait, card),
+        "portrait_png": await asyncio.to_thread(
+            _portrait,
+            WholePortraitRecipe(
+                card.catalog_version, card.appearance_identity_id, card.appearance_variant_id
+            ),
+            card.age,
+            card.kit_primary,
+            card.kit_secondary,
+        ),
     }
