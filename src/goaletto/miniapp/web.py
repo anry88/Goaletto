@@ -29,7 +29,7 @@ from goaletto.domain.club_names import InvalidClubName
 from goaletto.domain.lineup import LineupInvalid
 from goaletto.domain.nationalities import flag
 from goaletto.infrastructure.database import Database
-from goaletto.infrastructure.models import Manager
+from goaletto.infrastructure.models import MINIAPP_SCREENS, Manager
 from goaletto.miniapp.auth import read_actor, telegram_user, verified_launch
 from goaletto.miniapp.calendar import load_calendar, load_next_match
 from goaletto.miniapp.commands import (
@@ -41,6 +41,7 @@ from goaletto.miniapp.commands import (
 )
 from goaletto.miniapp.entry import accept_app_entry, list_offers, prepare_entry, select_club
 from goaletto.miniapp.live import load_live
+from goaletto.miniapp.navigation import record_navigation
 from goaletto.miniapp.payments import invoice_for_order
 from goaletto.miniapp.reads import load_form
 from goaletto.miniapp.squad import load_player, load_squad
@@ -130,15 +131,17 @@ def create_app(
 
     rate_windows: dict[tuple[int, str], deque[float]] = {}
 
-    def authenticate(request: web.Request, now: datetime) -> WebAppUser | web.Response:
+    def authenticate(
+        request: web.Request, now: datetime, *, navigation: bool = False
+    ) -> WebAppUser | web.Response:
         headers = request.headers.getall("Authorization", [])
         user = telegram_user(headers[0], token, now=now.timestamp()) if len(headers) == 1 else None
         if user is None:
             return error("invalid_launch", 401)
         if allowed_ids is not None and user.id not in allowed_ids:
             return error("access_denied", 403)
-        method = "write" if request.method == "POST" else "read"
-        limit = 20 if method == "write" else 120
+        method = "navigation" if navigation else "write" if request.method == "POST" else "read"
+        limit = {"navigation": 60, "write": 20, "read": 120}[method]
         burst = rate_windows.setdefault((user.id, method), deque())
         observed = monotonic()
         while burst and burst[0] <= observed - 60:
@@ -233,6 +236,29 @@ def create_app(
         except (OSError, SQLAlchemyError, TimeoutError):
             return error("unavailable", 503)
         return web.json_response({"status": state}, headers=RESPONSE_HEADERS)
+
+    async def navigation_click(request: web.Request) -> web.Response:
+        now = datetime.now(UTC)
+        user = authenticate(request, now, navigation=True)
+        if isinstance(user, web.Response):
+            return user
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict) or set(payload) != {"operation_id", "screen"}:
+                return error("invalid_navigation", 400)
+            screen = payload["screen"]
+            if not isinstance(screen, str) or screen not in MINIAPP_SCREENS:
+                return error("invalid_navigation", 400)
+            operation = UUID(payload["operation_id"])
+        except (AttributeError, TypeError, ValueError):
+            return error("invalid_navigation", 400)
+        try:
+            async with asyncio.timeout(3):
+                await record_navigation(database, user.id, operation, screen, now)
+        except (OSError, SQLAlchemyError, TimeoutError):
+            logger.warning("Mini App navigation could not be recorded")
+            return error("unavailable", 503)
+        return web.Response(status=204, headers=RESPONSE_HEADERS)
 
     async def club_claim(request: web.Request) -> web.Response:
         now = datetime.now(UTC)
@@ -545,6 +571,7 @@ def create_app(
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_post("/api/v1/entry/open", open_entry)
+    app.router.add_post("/api/v1/navigation", navigation_click)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)
     app.router.add_get("/api/v1/calendar", calendar, allow_head=False)
     app.router.add_get("/api/v1/match/next", next_match, allow_head=False)

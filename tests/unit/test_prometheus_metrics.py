@@ -218,9 +218,15 @@ def test_grafana_queries_only_victoriametrics_and_marks_snapshot_semantics():
                 assert "SELECT " not in query["expr"]
                 if any(
                     metric in query["expr"]
-                    for metric in ("goaletto_analytics_", "goaletto_miniapp_commands_accepted")
+                    for metric in (
+                        "goaletto_analytics_",
+                        "goaletto_miniapp_commands_accepted",
+                        "goaletto_miniapp_navigation_clicks",
+                    )
                 ):
                     assert "goaletto_db_snapshot_success" in query["expr"]
                     assert "time()-goaletto_db_snapshot_timestamp_seconds" in query["expr"]
     journey = json.loads((root / "deploy/grafana/dashboards/journey.json").read_text())
     assert "не произвольный исторический cohort" in journey["description"].lower()
+    miniapp = json.loads((root / "deploy/grafana/dashboards/miniapp.json").read_text())
+    assert not miniapp.get("timepicker", {}).get("hidden")

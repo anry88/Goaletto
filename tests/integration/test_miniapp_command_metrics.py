@@ -1,6 +1,8 @@
 """Check rolling command counts using temporary tables in the local application DB."""
 
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -8,7 +10,11 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from goaletto.config import Settings
-from goaletto.infrastructure.miniapp_command_metrics import miniapp_command_family
+from goaletto.infrastructure.miniapp_command_metrics import (
+    miniapp_command_family,
+    miniapp_navigation_family,
+)
+from goaletto.miniapp.navigation import record_navigation
 
 pytestmark = pytest.mark.integration
 
@@ -77,6 +83,27 @@ async def test_counts_receipts_by_window_and_separates_live_command_types() -> N
             assert counts["1d", "match.command"] == counts["1d", "other"] == 1
             assert counts["30d", "training.select"] == 1 and counts["7d", "training.select"] == 0
             assert all(kind != "unexpected-user-value" for _, kind in counts)
+            await session.execute(
+                text(
+                    """CREATE TEMP TABLE miniapp_navigation_receipts
+                    (operation_id uuid PRIMARY KEY, screen text, accepted_at timestamptz)
+                    ON COMMIT DROP"""
+                )
+            )
+
+            @asynccontextmanager
+            async def navigation_transaction():
+                yield session
+
+            db = SimpleNamespace(transaction=navigation_transaction)
+            click = uuid4()
+            await record_navigation(db, 321, click, "squad", at)
+            await record_navigation(db, 321, click, "squad", at)
+            await record_navigation(db, 321, uuid4(), "calendar", at - timedelta(days=2))
+            clicked = await miniapp_navigation_family(session, at)
+            screens = {(s.labels["window"], s.labels["screen"]): s.value for s in clicked.samples}
+            assert screens["1d", "squad"] == 1
+            assert screens["1d", "calendar"] == 0 and screens["7d", "calendar"] == 1
             await transaction.rollback()
     finally:
         await engine.dispose()

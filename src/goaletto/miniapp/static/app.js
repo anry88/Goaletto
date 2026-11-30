@@ -227,11 +227,12 @@ function rememberedView() {
   }
 }
 
-function asLink(label, action) {
+function asLink(label, action, screen) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "offer";
   button.textContent = label;
+  if (screen) button.dataset.screen = screen;
   button.addEventListener("click", action);
   return button;
 }
@@ -301,7 +302,7 @@ function setLocale(language) {
   entryHelp.textContent = sectionTitle("help", locale);
   sectionNav.setAttribute("aria-label", navMessages[locale].sections);
   sectionNav.replaceChildren(
-    ...mainSections.map((view) => asLink(sectionTitle(view, locale), () => goTo({view}))),
+    ...mainSections.map((view) => asLink(sectionTitle(view, locale), () => goTo({view}), view)),
   );
 }
 
@@ -604,6 +605,7 @@ function renderSquad(data) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "offer squad-member";
+      button.dataset.screen = "player";
       const avatar = document.createElement("span");
       avatar.className = "squad-avatar";
       avatar.setAttribute("aria-hidden", "true");
@@ -817,7 +819,7 @@ function renderOverview(view, data, unavailable = false) {
     sectionActions.append(asLink(sectionTitle(target, locale), () => {
       returnRoute = route;
       goTo({view: target});
-    }));
+    }, target));
   }
   if (view === "seasons" && !unavailable) {
     sectionDetails.hidden = true;
@@ -915,6 +917,28 @@ if (launch) {
   if (telegram.isVersionAtLeast?.("6.9")) telegram.setHeaderColor(paper);
   telegram.ready();
   telegram.expand();
+  for (const [button, screen] of [
+    [openSquad, "squad"], [openMatch, "match"], [openCalendar, "calendar"],
+    [matchCalendar, "calendar"], [choose, "choose-club"],
+    [entryHelp, "help"], [entryStars, "stars"],
+    [document.querySelector("#squad-lineup"), "lineup"],
+    [document.querySelector("#match-edit-lineup"), "lineup"],
+    [document.querySelector("#match-watch"), "live-match"],
+  ]) {
+    button.dataset.screen = screen;
+  }
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("button[data-screen]:not(:disabled)");
+    if (!event.isTrusted || !button) return;
+    fetch("/api/v1/navigation", {
+      method: "POST",
+      headers: {Authorization: `Telegram ${launch}`, "Content-Type": "application/json"},
+      credentials: "omit",
+      mode: "same-origin",
+      keepalive: true,
+      body: JSON.stringify({screen: button.dataset.screen, operation_id: crypto.randomUUID()}),
+    }).catch(() => {});
+  }, true);
   refresh.hidden = false;
   refresh.addEventListener("click", () => {
     if (!connectionNotice.hidden && retryRead && !retryIsWrite) {

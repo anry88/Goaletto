@@ -275,6 +275,53 @@ class MiniAppCommandReceipt(Base):
     accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+MINIAPP_SCREENS = (
+    "academy",
+    "calendar",
+    "champions",
+    "choose-club",
+    "country",
+    "cup",
+    "feedback",
+    "finances",
+    "free-agents",
+    "friendly",
+    "help",
+    "history",
+    "lineup",
+    "live-match",
+    "market",
+    "match",
+    "player",
+    "rename",
+    "scout",
+    "seasons",
+    "settings",
+    "squad",
+    "stadium",
+    "staff",
+    "staff-market",
+    "standings",
+    "stars",
+    "training",
+)
+
+
+class MiniAppNavigationReceipt(Base):
+    __tablename__ = "miniapp_navigation_receipts"
+    __table_args__ = (
+        CheckConstraint(
+            "screen IN (" + ",".join(f"'{screen}'" for screen in MINIAPP_SCREENS) + ")",
+            name="ck_miniapp_navigation_screen",
+        ),
+        Index("ix_miniapp_navigation_time", "accepted_at"),
+    )
+
+    operation_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    screen: Mapped[str] = mapped_column(String(24))
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class KickoffPreferenceReceipt(Base):
     __tablename__ = "kickoff_preference_receipts"
     __table_args__ = (

@@ -129,7 +129,7 @@ function renderSettings(data) {
   if (data.vip_until) managementContent.append(reportDetails([[l.vipUntil, trainingTime(data.vip_until,data.timezone_name)]]));
   const links = developmentElement("nav", null, "section-grid market-navigation");
   for (const view of ["country", "rename", "stars", "feedback"]) {
-    links.append(asLink(sectionTitle(view, locale), () => openDevelopment({view})));
+    links.append(asLink(sectionTitle(view, locale), () => openDevelopment({view}), view));
   }
   managementContent.append(links);
 }

@@ -6,6 +6,7 @@ import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
+from uuid import uuid4
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -182,6 +183,28 @@ async def test_miniapp_launch_is_explicit_signed_and_stable(monkeypatch):
         first, second = [call.kwargs for call in accept.await_args_list]
         assert first["launch"] == second["launch"]
         assert first["telegram_id"] == TESTER and not first["internal"]
+
+
+async def test_miniapp_navigation_accepts_signed_known_screen_only(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    now = datetime.now(UTC)
+    database = club_database(now)
+    recorder = AsyncMock()
+    monkeypatch.setattr(web, "record_navigation", recorder)
+    app = web.create_app(database, token=TOKEN, allowed_ids=frozenset({TESTER}))
+    operation = uuid4()
+    click = {"operation_id": str(operation), "screen": "squad"}
+    headers = {"Authorization": signed_launch(signed_at=now)}
+    async with TestClient(TestServer(app)) as client:
+        path = "/api/v1/navigation"
+        assert (await client.post(path, json=click)).status == 401
+        assert (
+            await client.post(path, json={**click, "screen": "unknown"}, headers=headers)
+        ).status == 400
+        recorder.assert_not_awaited()
+        assert (await client.post(path, json=click, headers=headers)).status == 204
+        assert recorder.await_args.args[:4] == (database, TESTER, operation, "squad")
 
 
 @pytest.mark.parametrize(
