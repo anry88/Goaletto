@@ -13,7 +13,9 @@ from goaletto.worker import main as worker
 
 @pytest.mark.parametrize("enabled", [False, True])
 async def test_worker_runs_sender_independently_and_closes_resources(monkeypatch, enabled):
-    settings = Settings(_env_file=None, outbox_enabled=enabled, bot_token="stub")
+    settings = Settings(
+        _env_file=None, outbox_enabled=enabled, bot_token="stub", miniapp_link_bot="PoGoVoteBot"
+    )
     started_jobs, started_sender = asyncio.Event(), asyncio.Event()
     stopped = []
 
@@ -40,7 +42,8 @@ async def test_worker_runs_sender_independently_and_closes_resources(monkeypatch
         started_jobs.set()
         await asyncio.Event().wait()
 
-    async def sender(*args):
+    async def sender(*args, miniapp_link_bot):
+        assert miniapp_link_bot == "PoGoVoteBot"
         started_sender.set()
         await asyncio.Event().wait()
 

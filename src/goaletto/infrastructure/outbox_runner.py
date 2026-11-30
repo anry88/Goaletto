@@ -40,11 +40,25 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+MINIAPP_NOTICE_VIEWS = {
+    "fixture_reminder": "match",
+    "match_result": "history",
+    "market_notice": "market",
+    "scout_report": "scout",
+    "staff_career": "staff",
+    "friendly_invitation": "friendly",
+    "training_cancelled": "training",
+    "ownership_reminder": "home",
+    "feedback_prompt": "feedback",
+}
+
+
 async def process_one_delivery(
     database: TransactionSource,
     transport: TelegramTransport,
     *,
     clock: Callable[[], datetime] = utc_now,
+    miniapp_link_bot: str = "",
 ) -> DeliveryStep:
     token = str(uuid4())  # New token for every claim, including after restart.
     async with database.transaction() as session:
@@ -75,6 +89,13 @@ async def process_one_delivery(
             with using_locale(chosen if chosen in {"ru", "en"} else "ru"):
                 render_started = clock()
                 text = render_text(row.payload, timezone_name=timezone_name)
+                view = MINIAPP_NOTICE_VIEWS.get(row.payload["kind"])
+                if miniapp_link_bot and view:
+                    label = "Open Goaletto" if chosen == "en" else "Открыть Goaletto"
+                    url = f"https://t.me/{miniapp_link_bot}?start=app_{view}"
+                    link = f'<a href="{url}">{label}</a>'
+                    if len(text) + len(link) + 2 <= 3900:
+                        text += "\n\n" + link
                 rendered = clock()
                 # A fresh guard after render; no transaction spans Telegram I/O.
                 async with database.transaction() as session:

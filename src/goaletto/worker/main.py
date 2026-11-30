@@ -51,14 +51,21 @@ async def run_jobs(database: Database, poll_seconds: float, instance: UUID | Non
 
 
 async def run_sender(
-    database: Database, bot: Bot, poll_seconds: float, instance: UUID | None = None
+    database: Database,
+    bot: Bot,
+    poll_seconds: float,
+    instance: UUID | None = None,
+    *,
+    miniapp_link_bot: str = "",
 ) -> None:
     heartbeat = PulseWriter(database, instance, "sender")
     transport = AiogramTransport(bot)
     while True:
         started = perf_counter()
         try:
-            step = await process_one_delivery(database, transport)
+            step = await process_one_delivery(
+                database, transport, miniapp_link_bot=miniapp_link_bot
+            )
             METRICS.loops.labels("sender", "work" if step.processed else "idle").inc()
             METRICS.loop_seconds.labels("sender").observe(perf_counter() - started)
             if step.outcome is not None:
@@ -141,7 +148,13 @@ async def run() -> None:
                     if settings.payments_enabled:
                         tasks.create_task(run_refunds(database, bot, settings.worker_poll_seconds))
                     tasks.create_task(
-                        run_sender(database, bot, settings.worker_poll_seconds, instance)
+                        run_sender(
+                            database,
+                            bot,
+                            settings.worker_poll_seconds,
+                            instance,
+                            miniapp_link_bot=settings.miniapp_link_bot,
+                        )
                     )
     finally:
         try:

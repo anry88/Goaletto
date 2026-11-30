@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = Field(default=1, ge=0.1, le=60)
     worker_health_file: Path = Path(gettempdir()) / "goaletto-worker-instance"
     outbox_enabled: bool = False
+    miniapp_link_bot: str = Field(default="", pattern=r"^(?:[A-Za-z0-9_]{5,32})?$")
     game_enabled: bool = False
     # Private Prometheus exposition only; no gameplay routes or public bind by default.
     metrics_enabled: bool = False

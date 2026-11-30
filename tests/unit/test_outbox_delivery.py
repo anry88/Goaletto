@@ -826,3 +826,15 @@ async def test_runner_render_failure_never_calls_telegram_or_leaves_sending_inte
     assert attempt.outcome == "invalid_request"
     assert attempt.network_started_at is None
     assert row.status == "failed"
+
+
+@pytest.mark.parametrize("link_bot", ["", "PoGoVoteBot"])
+async def test_fixture_reminder_can_link_to_match_without_replacing_message(store, link_bot):
+    store.fixture.status = "scheduled"
+    row = store.message("fixture_reminder")
+    transport = Transport(store)
+    await process_one_delivery(store, transport, clock=lambda: store.now, miniapp_link_bot=link_bot)
+    assert row.status == "sent"
+    message = transport.calls[0][2]
+    assert message.startswith("Скоро начинается матч")
+    assert ("https://t.me/PoGoVoteBot?start=app_match" in message) == bool(link_bot)
