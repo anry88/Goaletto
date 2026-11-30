@@ -18,6 +18,7 @@
     <script defer src="/staff.js"></script>
     <script defer src="/tournaments.js"></script>
     <script defer src="/settings.js"></script>
+    <script defer src="/live-motion.js"></script>
     <script defer src="/live-pitch.js"></script>
     <script defer src="/live.js"></script>
     <script defer src="/live-controls.js"></script>
@@ -143,6 +144,11 @@
           </div>
           <p id="live-time"></p>
           <p id="live-penalties" hidden></p>
+          <div id="live-possession" hidden>
+            <span class="live-possession-home"></span>
+            <span class="live-possession-label"></span>
+            <span class="live-possession-away"></span>
+          </div>
           <div id="live-pitch"><canvas id="live-field" width="896" height="576" role="img"></canvas></div>
           <p id="live-episode" class="live-episode" role="status" hidden></p>
         </div>

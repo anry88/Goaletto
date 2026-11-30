@@ -946,3 +946,26 @@ h1 {
   color: var(--burgundy);
   font-variant-numeric: tabular-nums;
 }
+
+#live-possession:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: baseline;
+  gap: .18rem .4rem;
+  padding-inline: .45rem;
+  font-size: .76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#live-possession::after {
+  content: "";
+  grid-column: 1 / -1;
+  height: .24rem;
+  border-radius: 2px;
+  background: linear-gradient(90deg,var(--home-kit) var(--share),var(--away-kit) var(--share));
+  outline: 1px solid #b4d1be;
+}
+
+.live-possession-home { text-align: left; }
+.live-possession-away { text-align: right; }
+.live-possession-label { color: #ddebd9; }

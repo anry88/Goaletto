@@ -738,11 +738,13 @@ def advance_tick(
         injury_rate = min(10000, state.policy.injury_bps * intensity * fatigue // 10000**2)
         if rng.randrange(10000) < injury_rate:
             incidents[side].append((rng.randint(1, 3), "injury"))
+    home_possession: list[int] = []
     for step in range(1, 4):
         minute = state.tick * 3 + step
         possession = _possession(
             sector_ratings(state.home, state.policy), sector_ratings(state.away, state.policy)
         )
+        home_possession.append(possession)
         state = _with_team(state, Side.HOME, _stat(state.home, possession_units=possession))
         state = _with_team(state, Side.AWAY, _stat(state.away, possession_units=10000 - possession))
         for side in Side:
@@ -896,4 +898,6 @@ def advance_tick(
     elif phase == MatchPhase.PENALTIES:
         emit("penalties_started")
     validate_state(state)
-    return TickResult(state, tuple(events), tuple(c.id for c in accepted), rejected)
+    return TickResult(
+        state, tuple(events), tuple(c.id for c in accepted), rejected, tuple(home_possession)
+    )

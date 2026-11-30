@@ -474,6 +474,7 @@ def create_app(
             "/facilities.js": ("facilities.js", "text/javascript"),
             "/management.js": ("management.js", "text/javascript"),
             "/tournaments.js": ("tournaments.js", "text/javascript"),
+            "/live-motion.js": ("live-motion.js", "text/javascript"),
             "/live.js": ("live.js", "text/javascript"),
             "/live-controls.js": ("live-controls.js", "text/javascript"),
             "/live-pitch.js": ("live-pitch.js", "text/javascript"),
@@ -504,6 +505,7 @@ def create_app(
     app.router.add_get("/tournaments.js", assets)
     app.router.add_get("/settings.js", assets)
     app.router.add_get("/live.js", assets)
+    app.router.add_get("/live-motion.js", assets)
     app.router.add_get("/live-pitch.js", assets)
     app.router.add_get("/live-controls.js", assets)
     app.router.add_get("/app.css", assets)

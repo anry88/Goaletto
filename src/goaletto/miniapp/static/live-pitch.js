@@ -35,7 +35,7 @@ function livePitchLayout(lineups) {
       players.forEach((player,index) => {
         const y = baseY + (index - (players.length-1)/2) * 8;
         positions.set(player.id, {x:side === "home" ? baseX : pitchWidth-baseX,
-          y:side === "home" ? y : pitchHeight-y, side});
+          y:side === "home" ? y : pitchHeight-y, side, position});
       });
     }
   }
@@ -92,42 +92,16 @@ function createLivePitch(canvas) {
     context.stroke();
   }
 
-  return (time, positions, colors, action, moving) => {
+  return ({players,ball,holder},colors,action) => {
     context.setTransform(1,0,0,1,0,0);
     context.drawImage(surface,0,0);
     transform(context);
-    const seconds = time/1000;
-    const drift = moving ? Math.sin(seconds*1.55)*5.4 + Math.sin(seconds*.46)*2.1 : 0;
-    let ballX = 50+drift, ballY = 31 + (moving ? Math.sin(seconds*.97)*3.9 : 0);
-    const incident = action?.event;
-    const elapsed = action ? Math.max(0,time-action.at)/1000 : 0;
-    const attack = incident && ["goal","save","post","wide","corner","interception","penalty_scored","penalty_missed"]
-      .includes(incident.kind);
-    if (moving && attack && elapsed < 4 && incident.side) {
-      const direction = incident.side === "home" ? 1 : -1;
-      const actor = positions.get(incident.player_id);
-      const begin = Math.min(1,elapsed/1.3);
-      const end = incident.kind === "goal" || incident.kind==="penalty_scored" ? 51
-        : incident.kind === "interception" ? 19 : 43;
-      ballX = (actor?.x ?? 50) * (1-begin) + (50+direction*end) * begin;
-      const targetY = incident.kind === "corner" ? 2 : incident.kind === "wide" ? 43 : 31;
-      ballY = (actor?.y ?? 31) * (1-begin) + targetY * begin;
-      const back = Math.max(0, (elapsed-2.6)/1.4);
-      ballX = ballX*(1-back)+(50+drift)*back;
-      ballY = ballY*(1-back)+31*back;
+    for (const [id,player] of players) {
+      const involved=action?.event?.player_id===id || action?.event?.other_player_id===id;
+      if (holder===id) dot(player.x,player.y,2.26,"#dde0ae","#21382d",0.23);
+      dot(player.x,player.y,involved?1.88:1.49,colors[player.side],
+        involved?"#ffdc71":"#f3f3dd",involved?0.56:0.47);
     }
-    let i = 0;
-    for (const [id, position] of positions) {
-      const wave = moving ? Math.sin(seconds*1.25 + i*.9) : 0;
-      const push = moving ? Math.max(-3, Math.min(3,(ballX-50)*.10)) : 0;
-      const x = Math.min(98, Math.max(2,position.x + wave*1.2 + push));
-      const y = Math.min(59, Math.max(3,position.y + wave*.68));
-      const highlighted = incident && elapsed < 3 &&
-        [incident.player_id,incident.other_player_id].includes(id);
-      dot(x,y,highlighted ? 2.04 : 1.49,colors[position.side],
-        highlighted ? "#ffdc71" : "#f3f3dd",highlighted ? .55 : .47);
-      i++;
-    }
-    dot(ballX,ballY,1.0,"#fff","#15251f",.31);
+    dot(ball.x,ball.y,0.96,"#fff","#15251f",0.31);
   };
 }

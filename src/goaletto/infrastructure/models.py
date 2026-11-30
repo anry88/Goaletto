@@ -1116,6 +1116,13 @@ class MatchTick(Base):
             "game_minute BETWEEN tick_number * 3 - 2 AND tick_number * 3",
             name="ck_tick_game_minute",
         ),
+        CheckConstraint(
+            "home_possession_bps IS NULL OR ("
+            "cardinality(home_possession_bps) = game_minute - (tick_number - 1) * 3 AND "
+            "array_position(home_possession_bps, NULL) IS NULL AND "
+            "0 <= ALL(home_possession_bps) AND 10000 >= ALL(home_possession_bps))",
+            name="ck_tick_possession",
+        ),
     )
     match_id: Mapped[UUID] = mapped_column(ForeignKey("matches.id"), primary_key=True)
     tick_number: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
@@ -1123,6 +1130,7 @@ class MatchTick(Base):
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     committed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     events: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    home_possession_bps: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger))
     state_hash: Mapped[str] = mapped_column(String(64))
 
 

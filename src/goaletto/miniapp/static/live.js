@@ -8,7 +8,7 @@ let liveSession = null;
 const liveWords = {
   ru:{
     view:"Трансляция", text:"Текстовый режим", pitch:"Показать поле", back:"← Назад",
-    stats:"Статистика", shots:"Удары", target:"В створ", corners:"Угловые", saves:"Сейвы",
+    stats:"Статистика", possession:"Владение", shots:"Удары", target:"В створ", corners:"Угловые", saves:"Сейвы",
     report:"Отчёт о матче", restart:"Повтор", current:"К текущим событиям",
     unavailable:"Трансляция недоступна.", scheduled:"До начала матча", cancelled:"Матч отменён",
     paused:"Матч приостановлен", first_half:"Первый тайм", half_time:"Перерыв",
@@ -30,7 +30,7 @@ const liveWords = {
   },
   en:{
     view:"Match broadcast", text:"Text mode", pitch:"Show pitch", back:"← Back",
-    stats:"Statistics", shots:"Shots", target:"On target", corners:"Corners", saves:"Saves",
+    stats:"Statistics", possession:"Possession", shots:"Shots", target:"On target", corners:"Corners", saves:"Saves",
     report:"Match report", restart:"Replay", current:"Jump to latest",
     unavailable:"Broadcast unavailable.", scheduled:"Before kickoff", cancelled:"Match cancelled",
     paused:"Match paused", first_half:"First half", half_time:"Half-time",
@@ -70,6 +70,9 @@ function resetLivePlayback(session) {
   session.frameStarted = false;
   session.minute = 0;
   session.lastEventMinute = 0;
+  session.playedMinute = 0;
+  session.pitchAction = null;
+  session.motion = createLiveMovement();
   session.phase = null;
   session.action = null;
   session.lineups = {home:[],away:[]};
@@ -90,6 +93,8 @@ function receiveLive(session, data, requestedAt) {
     session.frames = [];
     session.frameIds.clear();
     session.starting = null;
+    session.possessionMinutes.clear();
+    session.possessionTotals.clear();
   }
   session.matchId = data.match_id;
   if (data.snapshot) {
@@ -100,7 +105,13 @@ function receiveLive(session, data, requestedAt) {
     if (session.frameIds.has(frame.id)) continue;
     session.frames.push({...frame, from:Date.parse(frame.play_from), until:Date.parse(frame.play_until)});
     session.frameIds.add(frame.id);
+    frame.home_possession_bps?.forEach((value,index) =>
+      session.possessionMinutes.set(frame.from_minute+index+1,value));
+
   }
+  if (data.possession) session.possessionTotals.set(
+    data.possession.through_minute,data.possession.home_bps,
+  );
   session.cursor = data.cursor;
   session.data = data;
   session.serverOffset = Date.parse(data.now) - (requestedAt+Date.now())/2;
@@ -135,6 +146,7 @@ function liveApplyEvent(session,event,at) {
   session.seen.add(event.id);
   session.lastEventMinute = Math.max(session.lastEventMinute,event.minute);
   const {kind,side} = event;
+  if (pitchCues.has(kind)) session.pitchAction = {event,at};
   if (liveEndPhase[kind]) session.phase = liveEndPhase[kind];
   const tally = session.tallies[side];
   if (tally) {
@@ -192,14 +204,45 @@ function liveAdvance(session,now) {
     if (span > 0 && now < frame.until) {
       const current = frame.from_minute +
         Math.floor((frame.to_minute-frame.from_minute)*(now-frame.from)/span);
+      session.playedMinute = Math.max(session.playedMinute,current);
       session.minute = Math.max(session.minute,current,session.lastEventMinute);
       return;
     }
+    session.playedMinute = Math.max(session.playedMinute,frame.to_minute);
     session.minute = Math.max(frame.to_minute,session.lastEventMinute);
     session.frameIndex++;
     session.eventIndex = 0;
     session.frameStarted = false;
   }
+}
+
+function nextPitchCue(session,now) {
+  const cutoff=now+7600;
+  for (let i=session.frameIndex;i<session.frames.length;i++) {
+    const frame=session.frames[i];
+    if (frame.from>cutoff) break;
+    const start=i===session.frameIndex?session.eventIndex:0;
+    for (let j=start;j<frame.events.length;j++) {
+      const event=frame.events[j], at=frame.from+event.offset_ms;
+      if (at>=now && at<=cutoff && pitchCues.has(event.kind)) return {event,at};
+    }
+  }
+  return null;
+}
+
+function viewedPossession(session) {
+  let minute=0, units=0;
+  for (const [measured,share] of session.possessionTotals) {
+    if (measured<=session.playedMinute && measured>minute) {
+      minute=measured;
+      units=share*measured;
+    }
+  }
+  while (minute<session.playedMinute && session.possessionMinutes.has(minute+1)) {
+    units+=session.possessionMinutes.get(++minute);
+  }
+  if (!minute || minute!==session.playedMinute) return null;
+  return Math.round(units/(minute*100));
 }
 
 function renderLiveMatch(session, now) {
@@ -214,12 +257,23 @@ function renderLiveMatch(session, now) {
       session.seen.size && session.log.some(item => item.text.startsWith(words.events.penalties_started)));
   const penText = penalties
     ? `${languages[locale].penalties} ${session.tallies.home.penalties} : ${session.tallies.away.penalties}` : "";
-  const key = [locale,score,stamp,penText,recent?.event.id,session.log.length,session.replayAt !== null,
+  const share = viewedPossession(session);
+  const key = [locale,score,stamp,penText,share,recent?.event.id,session.log.length,session.replayAt !== null,
     data.revision,session.textMode].join("|");
   if (key !== session.renderKey) {
     session.renderKey = key;
     document.querySelector("#live-score").textContent = score;
     document.querySelector("#live-time").textContent = stamp;
+    const possession = document.querySelector("#live-possession");
+    possession.hidden = share === null;
+    if (share !== null) {
+      possession.querySelector(".live-possession-label").textContent = words.possession;
+      possession.querySelector(".live-possession-home").textContent = `${share}%`;
+      possession.querySelector(".live-possession-away").textContent = `${100-share}%`;
+      possession.style.setProperty("--share",`${share}%`);
+      possession.style.setProperty("--home-kit",session.colors.home);
+      possession.style.setProperty("--away-kit",session.colors.away);
+    }
     document.querySelector("#live-penalties").textContent = penText;
     document.querySelector("#live-penalties").hidden = !penText;
     document.querySelector("#live-home").textContent = data.teams.home.name;
@@ -259,8 +313,17 @@ function renderLiveMatch(session, now) {
   }
   if (!session.textMode && liveDraw && performance.now()-session.lastDraw >= 33) {
     session.lastDraw = performance.now();
-    liveDraw(now,session.positions,session.colors,recent,
-      !liveReducedMotion.matches && !["paused","full_time","abandoned","cancelled"].includes(phase));
+    const active = !liveReducedMotion.matches && ![
+      "paused","full_time","abandoned","cancelled","half_time","extra_break","extra_half_time",
+    ].includes(phase);
+    const scene = session.motion({
+      time:now, formation:session.positions, cue:nextPitchCue(session,now),
+      action:session.pitchAction,
+      homeShare:(session.possessionMinutes.get(session.playedMinute+1) ??
+        data.possession?.home_bps ?? 5000)/10000,
+      active,
+    });
+    liveDraw(scene,session.colors,recent);
   }
 }
 
@@ -328,6 +391,7 @@ function loadLiveMatch(id) {
     const words = liveWords[locale];
     stopLiveMatch();
     const session = {id,cursor:0,frames:[],frameIds:new Set(),starting:null,
+      possessionMinutes:new Map(),possessionTotals:new Map(),
       textMode:!liveDraw || liveReducedMotion.matches,replayAt:null,backoff:0,lastDraw:-Infinity};
     resetLivePlayback(session);
     receiveLive(session,data,at);

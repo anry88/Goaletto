@@ -701,6 +701,7 @@ async def apply_commands(
                 due_at=due_for(match, fixture, tick),
                 committed_at=at,
                 events=event_documents(result.events),
+                home_possession_bps=list(result.home_possession_bps),
                 state_hash=state_hash(result.state),
             )
         )

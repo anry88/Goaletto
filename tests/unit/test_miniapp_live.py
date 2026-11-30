@@ -32,6 +32,7 @@ def test_playback_preserves_committed_order_and_delays_the_final_boundary():
                 game_minute=state.game_minute,
                 committed_at=kickoff + timedelta(minutes=n + (3 if n > 15 else 0)),
                 events=event_documents(result.events),
+                home_possession_bps=list(result.home_possession_bps),
             )
         )
     names = {str(p.id): p.name for team in (state.home, state.away) for p in team.snapshot.players}
@@ -40,6 +41,12 @@ def test_playback_preserves_committed_order_and_delays_the_final_boundary():
     final = playback(ticks, stages, finished_at=kickoff + timedelta(minutes=33), **args)
 
     assert first == final[:2]
+    possession = [
+        basis_points for frame in final for basis_points in frame["home_possession_bps"] or []
+    ]
+    assert len(possession) == state.game_minute == 90
+    assert sum(possession) == state.home.stats.possession_units
+    assert sum(10000 - value for value in possession) == state.away.stats.possession_units
     assert first[0]["play_from"] == kickoff.isoformat()
     assert first[1]["play_from"] == (kickoff + timedelta(minutes=1)).isoformat()
     assert first[1]["play_until"] == (kickoff + timedelta(minutes=2)).isoformat()
@@ -90,6 +97,7 @@ def test_playback_starts_after_delayed_commit_and_keeps_tactics_private():
         own_side="home",
     )
     assert document["play_from"] == delayed.isoformat()
+    assert document["home_possession_bps"] is None
     assert len(document["events"]) == 2
     away, home = document["events"]
     assert "detail" not in away and home["detail"] == "counter"

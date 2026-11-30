@@ -190,6 +190,7 @@ def playback(
             (10**9, f"stage:{final_phase}", "stage", final_phase, terminal_at, minute, minute, [])
         )
 
+    possession = {f"tick:{tick.tick_number}": tick.home_possession_bps for tick in ticks}
     timeline: list[dict[str, Any]] = []
     play_until = started_at
     for _, key, kind, part_phase, at, start, end, events in sorted(parts):
@@ -213,6 +214,7 @@ def playback(
                 "play_until": _timestamp(play_until),
                 "from_minute": start,
                 "to_minute": end,
+                "home_possession_bps": possession.get(key),
                 "events": _events(events, names, own_side, key, start, duration),
             }
         )
@@ -342,6 +344,15 @@ async def load_live(
             ),
             0,
         )
+        possession = None
+        if ticks and ticks[-1].tick_number == match.completed_tick and not future_finish:
+            home_units = match.state["home"]["stats"]["possession_units"]
+            away_units = match.state["away"]["stats"]["possession_units"]
+            if home_units + away_units:
+                possession = {
+                    "home_bps": round(home_units * 10000 / (home_units + away_units)),
+                    "through_minute": ticks[-1].game_minute,
+                }
         recovery = (
             await session.execute(
                 select(MatchRecovery.id, MatchRecovery.recovered_at, MatchRecovery.next_due_at)
@@ -363,6 +374,7 @@ async def load_live(
             if first
             else None,
             "position": position,
+            "possession": possession,
             "next_due": _timestamp(match.next_due_at) if not future_finish else None,
             "paused_at": _timestamp(match.paused_at) if status == "paused" else None,
             "recovery": {

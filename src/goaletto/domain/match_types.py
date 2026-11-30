@@ -461,3 +461,4 @@ class TickResult:
     events: tuple[MatchEvent, ...]
     accepted_commands: tuple[UUID, ...] = ()
     rejected_commands: tuple[tuple[UUID, str], ...] = ()
+    home_possession_bps: tuple[int, ...] = ()
