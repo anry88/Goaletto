@@ -224,7 +224,12 @@ function nextPitchCue(session,now) {
     const start=i===session.frameIndex?session.eventIndex:0;
     for (let j=start;j<frame.events.length;j++) {
       const event=frame.events[j], at=frame.from+event.offset_ms;
-      if (at>=now && at<=cutoff && pitchCues.has(event.kind)) return {event,at};
+      if (at<now || at>cutoff || !pitchCues.has(event.kind)) continue;
+      const next=frame.events[j+1];
+      const following=event.kind==="corner" && next?.side===event.side &&
+        next.minute===event.minute && (liveShotEvents.has(next.kind) || next.kind==="interception")
+        ? next : null;
+      return {event,at,following};
     }
   }
   return null;

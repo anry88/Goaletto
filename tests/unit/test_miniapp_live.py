@@ -102,3 +102,30 @@ def test_playback_starts_after_delayed_commit_and_keeps_tactics_private():
     away, home = document["events"]
     assert "detail" not in away and home["detail"] == "counter"
     assert away["offset_ms"] < home["offset_ms"]
+
+
+def test_deciding_penalty_leaves_time_for_setup_and_finishes_before_full_time():
+    kickoff = datetime(2026, 11, 30, 12, tzinfo=UTC)
+    committed = kickoff + timedelta(minutes=47)
+    stage = MatchStage(
+        stage="penalty:10",
+        occurred_at=committed,
+        events=[
+            {"kind": "penalty_missed", "minute": 120, "side": "away"},
+            {"kind": "full_time", "minute": 120},
+        ],
+    )
+    _, penalty, final = playback(
+        [],
+        [stage],
+        started_at=kickoff,
+        finished_at=committed,
+        final_phase="full_time",
+        names={},
+        own_side="home",
+    )
+    assert penalty["phase"] == "penalties"
+    kick, whistle = penalty["events"]
+    assert (kick["kind"], kick["offset_ms"]) == ("penalty_missed", 2400)
+    assert whistle["offset_ms"] == 3000
+    assert final["play_from"] == penalty["play_until"]

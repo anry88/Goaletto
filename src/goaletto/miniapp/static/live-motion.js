@@ -3,6 +3,7 @@ const pitchShots = new Set(["goal","save","post","wide","penalty_scored","penalt
 const pitchCues = new Set([...pitchShots,"corner","foul","injury","interception"]);
 const shotFlightTime = 620;
 const touchBeforeShot = 230;
+const isPenalty = event => event.kind.startsWith("penalty_");
 const pitchOther = side => side === "home" ? "away" : "home";
 const pitchDirection = side => side === "home" ? 1 : -1;
 const pitchClamp = (n,min,max) => Math.min(max,Math.max(min,n));
@@ -28,8 +29,8 @@ const pitchRole = position => pitchRoles[position] ?? "link";
 function createLiveMovement() {
   const players = new Map();
   let ball={...pitchCenter}, holder=null, lastHolder=null, flight=null;
-  let timeBefore=null, nextPass=0, stintUntil=0, seenAction=null, firedShot=null, stoppedUntil=0;
-  let restartSide=null, kickoff=null, pendingShot=null, shot=null, deadUntil=0, moveIndex=0;
+  let timeBefore=null, nextPass=0, stintUntil=0, seenAction=null, firedShot=null;
+  let restart=null, pendingShot=null, shot=null, moveIndex=0;
 
   const current = () => players.get(holder);
   const sidePlayers = side => [...players.values()].filter(p=>p.side===side);
@@ -94,14 +95,9 @@ function createLiveMovement() {
   }
 
   function targetPoint(cue) {
-    if (!cue?.event.side) return null;
+    if (!cue?.event.side || !pitchShots.has(cue.event.kind)) return null;
     const {event}=cue, dir=pitchDirection(event.side);
-    if (event.kind==="corner") return {x:50+dir*49,y:ball.y<31?1:61};
-    if (pitchShots.has(event.kind)) {
-      const penalty=event.kind.startsWith("penalty_");
-      return {x:50+dir*(penalty?39:32),y:penalty?31:pitchClamp(ball.y,22,40)};
-    }
-    return null;
+    return {x:50+dir*32,y:pitchClamp(ball.y,22,40)};
   }
 
   function actors(cue,point) {
@@ -170,16 +166,24 @@ function createLiveMovement() {
 
   function movePlayers(dt,formation,point,runner,keeper,active,time,cue) {
     if (!active) return;
-    const setPiece=time<deadUntil;
     const reaction=shot && time<shot.reactUntil ? shot : null;
     const attackingSide=runner?.side ?? reaction?.side ?? current()?.side
       ?? players.get(flight?.target)?.side;
     const focus=point ?? ball;
-    const pursuer=!setPiece && attackingSide && closest(pitchOther(attackingSide),ball,p=>p.position!=="GK");
+    const pursuer=attackingSide && closest(pitchOther(attackingSide),ball,p=>p.position!=="GK");
     const shotProgress=reaction ? pitchClamp((time-reaction.launchedAt)/850,0,1) : 0;
     for (const [id,base] of formation) {
       const player=players.get(id);
       const dir=pitchDirection(base.side), role=pitchRole(base.position);
+      if (shot?.penalty) {
+        if (reaction?.keeper===id) {
+          const dive={x:99,y:pitchClamp(reaction.finish.y,26,36)};
+          Object.assign(player,pitchApproach(player,dive,dt*12));
+        } else if (reaction?.shooter===id) {
+          Object.assign(player,pitchApproach(player,{x:92,y:31},dt*5));
+        }
+        continue;
+      }
       const attacking=base.side===attackingSide;
       const movement=movementTarget(player.base,focus,attacking,id===holder);
       if (id!==holder) {
@@ -194,7 +198,7 @@ function createLiveMovement() {
         speed=13;
       } else if (runner?.id===id && reaction?.shooter!==id) {
         const remaining=cue.at-time;
-        const lead=pitchShots.has(cue.event.kind) ? pitchClamp((remaining-shotFlightTime)/560,0,10) : 0;
+        const lead=pitchClamp((remaining-shotFlightTime)/560,0,10);
         target={x:point.x-dir*lead,y:point.y+(base.y-31)*lead*.025};
         speed=14;
       } else if (keeper?.id===id) {
@@ -225,20 +229,22 @@ function createLiveMovement() {
       } else if (flight?.target===id) {
         target=pitchMix(movement,{x:player.x+2.5*dir,y:player.y},0.52);
       }
-      Object.assign(player,pitchApproach(player,target,dt*speed*(setPiece ? .52 : 1)));
+      Object.assign(player,pitchApproach(player,target,dt*speed));
     }
   }
 
-  function finishAction(action,time,homeShare,runner,keeper) {
+  function finishAction(action,time,homeShare,cue) {
     if (!action || action.event.id===seenAction || time-action.at>1800) return;
     seenAction=action.event.id;
     const {event}=action;
     if (!event.side) return;
-    if (event.kind==="foul" || event.kind==="injury") {
-      flight=null;
-      holder=null;
-      restartSide=event.kind==="foul"?pitchOther(event.side):event.side;
-      stoppedUntil=deadUntil=time+(event.kind==="foul"?650:900);
+    if (event.kind==="foul") {
+      startRestart("freeKick",pitchOther(event.side),{x:pitchClamp(ball.x,3,97),
+        y:pitchClamp(ball.y,3,59)},time,time+2200);
+      return;
+    }
+    if (event.kind==="injury") {
+      startRestart("drop",current()?.side ?? event.side,ball,time,time+1900);
       return;
     }
     if (event.kind==="interception") {
@@ -249,13 +255,20 @@ function createLiveMovement() {
       return;
     }
     if (event.kind==="corner") {
-      const nearGoal={x:50+pitchDirection(event.side)*32,y:31};
-      const receiver=closest(event.side,nearGoal,p=>p.id!==runner?.id && p.position!=="GK");
-      if (receiver) send(receiver,time,770);
-      nextPass=time+1080;
+      if (restart?.event?.id!==event.id) {
+        prepareCorner(action,time,time+2100,cue?.event);
+      }
+      return;
+    }
+    if (isPenalty(event)) {
+      if (firedShot!==event.id && restart?.event?.id!==event.id) {
+        preparePenalty(action,time,time+1700);
+      }
       return;
     }
     if (pitchShots.has(event.kind) && firedShot!==event.id) {
+      const {runner,keeper}=actors(action,targetPoint(action));
+      restart=null;
       if (runner && holder!==runner.id) {
         if (!flight) send(runner,time,420);
         pendingShot={event,runner:runner.id,keeper:keeper?.id};
@@ -266,7 +279,8 @@ function createLiveMovement() {
   }
 
   function shoot(event,time,duration,keeper) {
-    const dir=pitchDirection(event.side);
+    const penalty=isPenalty(event);
+    const dir=penalty ? 1 : pitchDirection(event.side);
     firedShot=event.id;
     const goal=event.kind==="goal" || event.kind==="penalty_scored";
     const saved=event.kind==="save" && keeper;
@@ -274,21 +288,10 @@ function createLiveMovement() {
       x:50+dir*(goal?51.5:52),
       y:goal ? (ball.y<=31?35:27) : event.kind==="wide"?43:event.kind==="post"?26:39,
     };
-    shot={side:event.side,shooter:event.player_id,keeper:keeper?.id,finish,
-      launchedAt:time,reactUntil:time+duration+(goal?1550:800)};
-    if (saved) {
-      send(keeper,time,duration);
-      nextPass=time+duration+520;
-      return;
-    }
-    send(null,time,duration,finish);
-    if (event.kind==="goal") {
-      kickoff={side:pitchOther(event.side),taker:null,kickAt:null};
-    } else if (!event.kind.startsWith("penalty_")) {
-      restartSide=pitchOther(event.side);
-    }
-    stoppedUntil=time+duration+(goal?720:450);
-    nextPass=stoppedUntil+430;
+    shot={side:event.side,shooter:event.player_id,keeper:keeper?.id,finish,kind:event.kind,penalty,
+      launchedAt:time,reactUntil:time+duration+(goal?1200:550),
+      restartAt:penalty ? null : time+duration+(goal?420:230)};
+    send(saved ? keeper : null,time,duration,finish);
   }
 
   function passTime(receiver) {
@@ -323,59 +326,165 @@ function createLiveMovement() {
 
   function playBuildup(cue,time,runner,keeper) {
     if (firedShot===cue.event.id) return;
-    const isShot=pitchShots.has(cue.event.kind);
-    if (isShot) {
-      const release=cue.at-shotFlightTime;
-      if (holder===runner.id && time>=release) {
-        shoot(cue.event,time,Math.max(290,cue.at-time),keeper);
-        return;
+    const release=cue.at-shotFlightTime;
+    if (holder===runner.id && time>=release) {
+      shoot(cue.event,time,Math.max(290,cue.at-time),keeper);
+      return;
+    }
+    buildToTouch(time,release-touchBeforeShot,runner);
+  }
+
+  function restartTargets(kind,side,spot,taker,receiver,keeper) {
+    const targets=new Map();
+    const dir=pitchDirection(side);
+    if (kind==="penalty") {
+      const waiting=[...players.values()].filter(p=>p!==taker && p!==keeper);
+      waiting.forEach((p,i)=>{
+        const angle=2*Math.PI*i/waiting.length, radius=i%2===0?7:4.8;
+        targets.set(p.id,{x:50+radius*Math.cos(angle),y:31+radius*Math.sin(angle)});
+      });
+      if (taker) targets.set(taker.id,{x:88.9,y:31});
+      if (keeper) targets.set(keeper.id,{x:99,y:31});
+      return targets;
+    }
+    if (kind==="kickoff") {
+      for (const p of players.values()) {
+        const ownDirection=pitchDirection(p.side);
+        const x=p.side===side?p.base.x:50-ownDirection*Math.max(9,Math.abs(50-p.base.x));
+        targets.set(p.id,{x,y:p.base.y});
       }
-      buildToTouch(time,release-touchBeforeShot,runner);
+      if (taker) targets.set(taker.id,{x:50-dir*1.05,y:31});
+      return targets;
+    }
+
+    for (const p of players.values()) {
+      targets.set(p.id,movementTarget(p.base,spot,p.side===side,false));
+    }
+
+    if (kind==="corner") {
+      const farSide=spot.y<31?1:-1;
+      for (const team of [side,pitchOther(side)]) {
+        const attack=team===side;
+        const outfield=sidePlayers(team).filter(p=>p!==taker && p.position!=="GK");
+        const ordered=outfield.sort((a,b)=>{
+          if (a===receiver) return -1;
+          if (b===receiver) return 1;
+          // Send the advanced players into the box and keep the last line back.
+          const direction=pitchDirection(team);
+          return (b.base.x-a.base.x)*direction;
+        });
+        ordered.forEach((p,i)=>{
+          const depth=i<5 ? 42+(i%2)*3+(attack?0:2) : i<8 ? 29+(i-5)*4 : attack?10:22;
+          const width=i<5 ? (i-2)*4.2*farSide : (p.base.y-31)*.75;
+          targets.set(p.id,{x:50+dir*depth,y:31+width+(attack?0:1.7*farSide)});
+        });
+      }
+      if (keeper) targets.set(keeper.id,{x:50+dir*48.5,y:31-farSide*2.5});
+    } else if (kind==="freeKick") {
+      const towardsGoal={x:50+dir*50,y:31};
+      const distance=pitchDistance(spot,towardsGoal);
+      const defenders=sidePlayers(pitchOther(side)).filter(p=>p.position!=="GK")
+        .sort((a,b)=>pitchDistance(a,spot)-pitchDistance(b,spot));
+      const wallSize=distance<34 ? 3 : 1;
+      const dx=(towardsGoal.x-spot.x)/distance, dy=(towardsGoal.y-spot.y)/distance;
+      defenders.slice(0,wallSize).forEach((p,i)=>{
+        const offset=(i-(wallSize-1)/2)*3.2;
+        targets.set(p.id,{x:pitchClamp(spot.x+dx*8.8-dy*offset,2,98),
+          y:pitchClamp(spot.y+dy*8.8+dx*offset,2,60)});
+      });
+      if (keeper) targets.set(keeper.id,{x:50+dir*47,y:pitchClamp(spot.y,27,35)});
+    } else if (kind==="goalKick" || kind==="keeperHold") {
+      for (const p of players.values()) {
+        const point=targets.get(p.id);
+        if (p.side===side && p.position!=="GK") {
+          point.x=pitchClamp(point.x+dir*5,4,96);
+          point.y=pitchClamp(31+(p.base.y-31)*1.22,4,58);
+        } else if (p.side!==side && (point.x-50)*dir<-33) {
+          point.x=50-dir*33;
+        }
+      }
+    }
+
+    if (taker) {
+      targets.set(taker.id,{x:pitchClamp(spot.x-dir*1.1,1,99),
+        y:kind==="corner" ? (spot.y<31?2.3:59.7) : spot.y});
+    }
+    return targets;
+  }
+
+  function startRestart(kind,side,spot,time,kickAt,{event=null,taker=null,receiver=null,keeper=null}={}) {
+    const kicker=taker ?? closest(side,spot,p=>p.position!=="GK") ?? closest(side,spot);
+    const targets=restartTargets(kind,side,spot,kicker,receiver,keeper);
+    const runs=new Map();
+    const spread=kickAt-time;
+    for (const [id,target] of targets) {
+      const player=players.get(id);
+      const delay=player===kicker ? 0 : (player.base.runSlot%5)*Math.min(85,spread*.045);
+      runs.set(id,{from:{x:player.x,y:player.y},target,start:time+delay,
+        end:kickAt-Math.min(320,spread*.16)+(player===kicker?90:0)});
+    }
+    restart={kind,side,event,kickAt,taker:kicker?.id,receiver:receiver?.id,keeper:keeper?.id,runs};
+    ball={...spot};
+    flight=holder=shot=pendingShot=null;
+  }
+
+  function prepareCorner(cue,time,kickAt,following) {
+    const {event}=cue,dir=pitchDirection(event.side);
+    const spot={x:50+dir*49.4,y:ball.y<31?.7:61.3};
+    const taker=closest(event.side,spot,p=>p.position!=="GK" && p.id!==following?.player_id);
+    const nearGoal={x:50+dir*40,y:31};
+    const receiver=players.get(following?.player_id) ??
+      closest(event.side,nearGoal,p=>p!==taker && p.position!=="GK");
+    const keeper=closest(pitchOther(event.side),nearGoal,p=>p.position==="GK");
+    startRestart("corner",event.side,spot,time,kickAt,{event,taker,receiver,keeper});
+  }
+
+  function preparePenalty(cue,time,kickAt) {
+    const {event}=cue;
+    const spot={x:90,y:31};
+    const taker=players.get(event.player_id) ?? closest(event.side,spot,p=>p.position!=="GK");
+    const keeper=closest(pitchOther(event.side),spot,p=>p.position==="GK");
+    startRestart("penalty",event.side,spot,time,kickAt,{event,taker,keeper});
+  }
+
+  function afterShot(time,cue) {
+    if (shot?.restartAt==null || flight || time<shot.restartAt) return;
+    const {side,kind,keeper}=shot;
+    const defence=pitchOther(side), dir=pitchDirection(side);
+    if (kind==="goal") {
+      startRestart("kickoff",defence,pitchCenter,time,time+2800);
+    } else if (cue?.event.kind==="corner" && cue.event.side===side) {
+      prepareCorner(cue,time,Math.max(time+950,cue.at),cue.following);
+    } else if (kind==="save" && players.has(keeper)) {
+      startRestart("keeperHold",defence,ball,time,time+1600,{taker:players.get(keeper)});
     } else {
-      buildToTouch(time,cue.at-300,runner);
+      const spot={x:50+dir*45,y:ball.y<31?27:35};
+      startRestart("goalKick",defence,spot,time,time+2100,{taker:players.get(keeper)});
     }
   }
 
-  function centreKickoff(time,homeShare,dt) {
-    if (kickoff.kickAt===null) {
-      for (const player of players.values()) {
-        player.x=player.base.x;
-        player.y=player.base.y;
-      }
-      ball={...pitchCenter};
-      shot=null;
-      flight=null;
-      holder=null;
-      restartSide=null;
-      const taker=closest(kickoff.side,pitchCenter,p=>p.position!=="GK");
-      if (taker) {
-        taker.x=50-pitchDirection(kickoff.side)*1.05;
-        taker.y=31;
-      }
-      kickoff.taker=taker?.id;
-      kickoff.kickAt=time+340;
+  function advanceRestart(time,homeShare) {
+    const {kind,side,event,kickAt,runs}=restart;
+    const taker=players.get(restart.taker);
+    for (const [id,{from,target,start,end}] of runs) {
+      const p=players.get(id);
+      if (!p) continue;
+      const t=pitchClamp((time-start)/Math.max(1,end-start),0,1);
+      Object.assign(p,pitchMix(from,target,t*t*(3-2*t)));
     }
-    const taker=players.get(kickoff.taker);
-    for (const player of players.values()) {
-      if (player===taker) continue;
-      const {base}=player;
-      const run=supportRun(player,time,player.side===kickoff.side);
-      const left=player.side==="home";
-      const target={x:pitchClamp(base.x+run.x, left?4:51, left?49:96),
-        y:pitchClamp(base.y+run.y,4,58)};
-      Object.assign(player,pitchApproach(player,target,dt*4));
+    if (time<kickAt) return;
+    const receiver=players.get(restart.receiver) ??
+      (taker && openTeammate(taker,kind==="kickoff" || kind==="freeKick"));
+    const keeper=players.get(restart.keeper);
+    restart=null;
+    if (kind==="penalty") {
+      shoot(event,time,shotFlightTime,keeper);
+      return;
     }
-    if (time>=kickoff.kickAt) {
-      if (taker) {
-        const receiver=openTeammate(taker,true);
-        if (receiver) send(receiver,time,passTime(receiver));
-        else take(taker);
-        beginStint(time,homeShare,kickoff.side);
-        nextPass=time+850;
-      }
-      kickoff=null;
-    }
-    return {players,ball,holder:kickoff?.taker ?? holder};
+    if (receiver) send(receiver,time,kind==="corner" ? 680 : passTime(receiver));
+    else take(taker);
+    beginStint(time,homeShare,side);
+    nextPass=time+1100;
   }
 
   function update({time,formation,cue,action,homeShare,active,phase}) {
@@ -385,10 +494,10 @@ function createLiveMovement() {
     if (reset) {
       players.clear();
       ball={...pitchCenter};
-      holder=lastHolder=flight=restartSide=kickoff=pendingShot=shot=null;
+      holder=lastHolder=flight=restart=pendingShot=shot=null;
       moveIndex=0;
       seenAction=firedShot=null;
-      nextPass=stoppedUntil=stintUntil=deadUntil=time;
+      nextPass=stintUntil=time;
     }
     for (const id of players.keys()) if (!formation.has(id)) players.delete(id);
     let slot=0;
@@ -402,17 +511,34 @@ function createLiveMovement() {
       }
       slot++;
     }
-    const point=kickoff?null:targetPoint(cue);
+    const point=restart || shot ? null : targetPoint(cue);
     const {runner,keeper}=actors(cue,point);
-    if (!(kickoff && time>=stoppedUntil)) {
+    if (!restart) {
       movePlayers(dt,formation,point,runner,keeper,active,time,cue);
     }
-    if (!active) return {players,ball,holder};
+    if (!active) {
+      if (["half_time","extra_break","extra_half_time"].includes(phase)) {
+        flight=holder=restart=pendingShot=shot=null;
+      }
+      return {players,ball,holder};
+    }
     ballAt(time,dt);
 
-    const outcomePoint=targetPoint(action);
-    const outcomeActors=actors(action,outcomePoint);
-    finishAction(action,time,homeShare,outcomeActors.runner,outcomeActors.keeper);
+    finishAction(action,time,homeShare,cue);
+    afterShot(time,cue);
+    if (!restart && (!shot || (shot.penalty && !flight)) && cue?.event.side) {
+      const remaining=cue.at-time;
+      if (isPenalty(cue.event) && remaining<=3000 && cue.event.id!==firedShot) {
+        preparePenalty(cue,time,Math.max(time+500,cue.at-shotFlightTime));
+      } else if (cue.event.kind==="corner" && remaining<=2500) {
+        prepareCorner(cue,time,Math.max(time+950,cue.at),cue.following);
+      }
+    }
+    if (restart) {
+      advanceRestart(time,homeShare);
+      return {players,ball,holder};
+    }
+
     if (pendingShot) {
       const shooter=players.get(pendingShot.runner);
       if (holder===pendingShot.runner || !shooter) {
@@ -424,21 +550,18 @@ function createLiveMovement() {
       return {players,ball,holder};
     }
 
-    if (kickoff && time>=stoppedUntil) return centreKickoff(time,homeShare,dt);
-
-    if (runner && point && !restartSide && time>=stoppedUntil) {
+    if (runner && point) {
       playBuildup(cue,time,runner,keeper);
       return {players,ball,holder};
     }
-    if (time<stoppedUntil || flight || phase==="penalties") return {players,ball,holder};
+    if (shot || flight || phase==="penalties") return {players,ball,holder};
     if (!current()) {
-      const side=restartSide??cue?.event.side??(homeShare>=0.5?"home":"away");
-      const player=closest(side,restartSide?pitchCenter:ball) ?? closest(pitchOther(side),ball);
+      const side=cue?.event.side??(homeShare>=0.5?"home":"away");
+      const player=closest(side,ball) ?? closest(pitchOther(side),ball);
       if (player) {
-        if (pitchDistance(ball,contact(player))>1.2) send(player,time,restartSide?850:580);
+        if (pitchDistance(ball,contact(player))>1.2) send(player,time,580);
         else take(player);
         beginStint(time,homeShare,player.side);
-        restartSide=null;
         nextPass=time+820;
       }
       return {players,ball,holder};

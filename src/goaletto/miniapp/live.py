@@ -103,6 +103,8 @@ def _events(
             offset = 0
         elif kind in END_PHASES:
             offset = duration * 1000
+        elif kind in {"penalty_scored", "penalty_missed"}:
+            offset = duration * 800  # Leave time for the setup and the last kick before full time.
         else:
             segment = max(0, min(minute - minute_start - 1, MINUTES_PER_TICK - 1))
             seconds = segment * tick_seconds + tick_seconds * seen[minute] / (counts[minute] + 1)
