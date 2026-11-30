@@ -277,3 +277,42 @@ async def test_test_bot_dispatches_native_command_and_preserves_deep_link():
         assert (
             keyboard.inline_keyboard[0][0].web_app.url == "https://preview.example/?view=calendar"
         )
+
+
+async def test_native_start_keeps_club_offers_and_adds_optional_mini_app_button(monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from aiogram.filters import CommandObject
+
+    from goaletto.bot import entry_router
+
+    @asynccontextmanager
+    async def transaction():
+        yield object()
+
+    monkeypatch.setattr(
+        entry_router,
+        "begin_game",
+        AsyncMock(return_value=SimpleNamespace(club_id=None, offers=(), claim_blocked_until=None)),
+    )
+    user_message = SimpleNamespace(
+        from_user=SimpleNamespace(id=TESTER),
+        chat=SimpleNamespace(type="private"),
+        answer=AsyncMock(),
+        date=datetime.now(UTC),
+    )
+    database = SimpleNamespace(transaction=transaction)
+    update = SimpleNamespace(update_id=1)
+    command = CommandObject(command="start")
+    await entry_router.game_start(user_message, database, update, command)
+    keyboard = user_message.answer.await_args.kwargs["reply_markup"].inline_keyboard
+    assert keyboard[0][0].callback_data == "en:o:1"
+
+    await entry_router.game_start(
+        user_message, database, update, command, miniapp_start_url="https://preview.example/"
+    )
+    linked = user_message.answer.await_args.kwargs["reply_markup"].inline_keyboard
+    assert linked[0][0].web_app.url == "https://preview.example/"
+    assert linked[1:] == keyboard

@@ -390,9 +390,9 @@ async function loadHome(options = {}) {
 }
 
 function launchView() {
-  const queryView = new URLSearchParams(location.search).get("view");
-  const start = telegram?.initDataUnsafe?.start_param ?? "";
-  return validRoute({view: queryView ?? start.replace(/^app_/, "")});
+  const query = new URLSearchParams(location.search);
+  const start = telegram?.initDataUnsafe?.start_param || query.get("tgWebAppStartParam") || "";
+  return validRoute({view: query.get("view") ?? start.replace(/^app_/, "")});
 }
 
 function goTo(destination) {

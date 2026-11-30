@@ -100,7 +100,7 @@ def register_chat(
                 route = target
         try:
             if allowed and dispatcher is not None and not route:
-                handled = await dispatcher.feed_update(bot, update)
+                handled = await dispatcher.feed_update(bot, update, miniapp_start_url=public_url)
                 if handled is not UNHANDLED:
                     return web.Response()
             if callback:

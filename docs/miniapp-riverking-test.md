@@ -42,7 +42,8 @@ python -m goaletto.miniapp \
 `menu_button={"type":"default"}` с его `chat_id`.
 Проверить оба адреса через `getWebhookInfo` и `getChatMenuButton`.
 Штатные команды и inline-кнопки проходят через общий диспетчер Goaletto на
-той же тестовой базе. Для них можно назначить список через `setMyCommands`
+той же тестовой базе. Штатный ответ `/start` также содержит кнопку Goaletto Mini App.
+Для списка команд используется `setMyCommands`
 (область `all_private_chats`). Платёжный приём на тестовом боте выключен.
 Ссылки вида `https://t.me/PoGoVoteBot?start=app_calendar` дают кнопку в нужный
 раздел. Дополнительные ссылки в уведомлениях включаются для sender настройкой

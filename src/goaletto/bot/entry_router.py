@@ -6,7 +6,14 @@ from html import escape
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    Update,
+    WebAppInfo,
+)
 
 from goaletto.application.analytics import Reason, Surface
 from goaletto.application.club_country import screen as country_screen
@@ -93,6 +100,7 @@ async def game_start(
     event_update: Update,
     command: CommandObject,
     internal_telegram_ids: frozenset[int] = frozenset(),
+    miniapp_start_url: str | None = None,
 ) -> None:
     if message.from_user is None or message.chat.type != "private":
         return
@@ -116,6 +124,11 @@ async def game_start(
                     "После банкротства новый клуб можно получить с {date} UTC.",
                     date=entry.claim_blocked_until.strftime("%d.%m.%Y %H:%M"),
                 )
+    if miniapp_start_url is not None:
+        launch = InlineKeyboardButton(
+            text="Goaletto Mini App", web_app=WebAppInfo(url=miniapp_start_url)
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[launch], *keyboard.inline_keyboard])
     text += "\n\n" + channel_links()
     if card is not None:
         await show_club(message, database, card, edit=False, view=(text, keyboard))
