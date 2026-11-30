@@ -321,7 +321,7 @@ function renderLiveMatch(session, now) {
       action:session.pitchAction,
       homeShare:(session.possessionMinutes.get(session.playedMinute+1) ??
         data.possession?.home_bps ?? 5000)/10000,
-      active,
+      active,phase,
     });
     liveDraw(scene,session.colors,recent);
   }
