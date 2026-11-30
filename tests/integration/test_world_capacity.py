@@ -66,8 +66,10 @@ async def drain(sessions, season_id, *, at=AT, limit=1500):
 
 
 async def test_stock_replays_real_bot_matches_before_admission_and_keeps_common_calendar(sessions):
+    # Claims unlock after the same-day bot games have finished.
+    at = AT + timedelta(hours=1)
     world, actor, owner = await seed(sessions)
-    season_id = await prepare_one(sessions)
+    season_id = await prepare_one(sessions, at=at)
     async with sessions.begin() as session:
         admission = await session.get(WorldAdmission, season_id)
         source = await session.get(Season, world.season_id)
@@ -84,14 +86,14 @@ async def test_stock_replays_real_bot_matches_before_admission_and_keeps_common_
             .join(League)
             .where(League.league_set_id == admission.league_set_id, League.tier == 5)
         )
-        another = await begin_game(session, telegram_id=1002, update_id=3, payload=None, at=AT)
+        another = await begin_game(session, telegram_id=1002, update_id=3, payload=None, at=at)
         assert hidden not in {o.id for o in another.offers}
         with pytest.raises(ClubUnavailable):
             await claim_club(session, replace(another.actor, operation_id=uuid4()), hidden)
-    await drain(sessions, season_id)
+    await drain(sessions, season_id, at=at)
     async with sessions.begin() as session:
         admission = await session.get(WorldAdmission, season_id)
-        assert admission.ready_at == AT
+        assert admission.ready_at == at
         assert await available_clubs(session) == 19
         assert await session.scalar(select(func.count()).select_from(LeagueSet)) == 2
         assert (
@@ -135,7 +137,7 @@ async def test_stock_replays_real_bot_matches_before_admission_and_keeps_common_
         for result in (
             await session.scalars(select(MatchResult).where(MatchResult.season_id == season_id))
         ).all():
-            assert result.actual_finish_at <= AT and result.recorded_at == AT
+            assert result.actual_finish_at <= at and result.recorded_at == at
         # Reuse the existing bank: distinct people, stable assignments, no new art.
         assert await session.scalar(select(func.count()).select_from(Person)) > 2000
         assert (
@@ -144,15 +146,15 @@ async def test_stock_replays_real_bot_matches_before_admission_and_keeps_common_
         )
         old = await session.get(OwnershipPeriod, owner.id)
         assert old.last_game_action_at == NOW
-        post = await begin_game(session, telegram_id=1003, update_id=4, payload=None, at=AT)
+        post = await begin_game(session, telegram_id=1003, update_id=4, payload=None, at=at)
         # The list is paginated globally: hidden club becomes claimable even if
         # UUID ordering places it beyond the first page.
         signed = await claim_club(session, replace(post.actor, operation_id=uuid4()), hidden)
         assert signed.club_id == hidden
         # Replaying an admitted set is forbidden, even with an explicit caller.
         with pytest.raises(ValueError, match="unopened admission"):
-            await process_one_job(session, at=AT, replay_season_id=season_id)
-        assert (await session.get(WorldSeedReceipt, "auto-0002")).created_at == AT
+            await process_one_job(session, at=at, replay_season_id=season_id)
+        assert (await session.get(WorldSeedReceipt, "auto-0002")).created_at == at
 
 
 @pytest.mark.parametrize("internal", [False, True])
