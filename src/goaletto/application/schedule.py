@@ -128,6 +128,7 @@ async def load_schedule(
     competition: str | None = None,
     record: bool = True,
     days_per_page: int = 5,
+    include_cancelled_training: bool = False,
 ) -> ScheduleScreen:
     owner, club = await owned_club(session, actor)
     if ownership_id is not None and owner.id != ownership_id:
@@ -301,20 +302,33 @@ async def load_schedule(
             )
         )
     if competition is None:
+        training_states = (
+            ("scheduled", "applied", "cancelled")
+            if include_cancelled_training
+            else ("scheduled", "applied")
+        )
         trainings = (
             await session.scalars(
                 select(TrainingPlan)
                 .where(
                     TrainingPlan.club_id == club.id,
                     TrainingPlan.ownership_id == owner.id,
-                    TrainingPlan.status.in_(("scheduled", "applied")),
+                    TrainingPlan.status.in_(training_states),
                     TrainingPlan.week_start >= today,
                     TrainingPlan.week_start <= until,
                     TrainingPlan.due_at < until,
                 )
-                .order_by(TrainingPlan.week_start)
+                .order_by(
+                    TrainingPlan.week_start,
+                    TrainingPlan.status == "cancelled",
+                    TrainingPlan.selected_at.desc(),
+                    TrainingPlan.id,
+                )
             )
         ).all()
+        current_plans: dict[date, TrainingPlan] = {}
+        for training_plan in trainings:
+            current_plans.setdefault(training_plan.week_start.date(), training_plan)
         entries.extend(
             ScheduleEntry(
                 t.id,
@@ -332,7 +346,7 @@ async def load_schedule(
                 t.focus,
                 t.intensity,
             )
-            for t in trainings
+            for t in current_plans.values()
         )
     days = []
     for day in chosen:

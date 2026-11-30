@@ -127,7 +127,7 @@ async def test_http_home_requires_signed_allowlisted_identity_and_serves_assets(
         root = await client.get("/")
         assert root.status == 200
         assert "telegram-web-app.js" in await root.text()
-        for path in ("/app.js", "/development.js", "/lineup.js", "/app.css"):
+        for path in ("/app.js", "/development.js", "/lineup.js", "/training.js", "/app.css"):
             assert (await client.get(path)).status == 200
         assert (await client.get("/api/v1/home")).status == 401
         disallowed = {"Authorization": signed_launch(signed_at=now, user_id=TESTER + 1)}

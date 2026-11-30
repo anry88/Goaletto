@@ -16,6 +16,8 @@ def _event(entry: ScheduleEntry, zone: str) -> dict[str, object]:
         "away": entry.away,
         "kickoff": local_datetime(entry.kickoff, zone) if entry.kickoff is not None else None,
         "status": entry.status,
+        "focus": entry.focus,
+        "intensity": entry.intensity,
         "score": entry.result.score if entry.result else None,
         "aggregate": entry.result.aggregate if entry.result else None,
         "penalties": entry.result.penalties if entry.result else None,
@@ -27,7 +29,9 @@ async def load_calendar(
 ) -> dict[str, object]:
     async with database.transaction() as session:
         actor = await read_actor(session, telegram_id, now)
-        screen = await load_schedule(session, actor, page, record=False)
+        screen = await load_schedule(
+            session, actor, page, record=False, include_cancelled_training=True
+        )
     return {
         "zone": screen.zone,
         "page": screen.page,

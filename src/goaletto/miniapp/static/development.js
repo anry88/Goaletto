@@ -263,7 +263,8 @@ function renderReports(target, data) {
   for (const entry of data.entries) {
     if (training) {
       developmentContent.append(reportLink(
-        trainingCaption(entry), developmentDate(entry.week_start, true),
+        trainingCaption(entry), [developmentDate(entry.week_start, true), languages[locale].statuses[entry.status]]
+          .filter(Boolean).join(" · "),
         {view: "training-report", arg: entry.id},
       ));
       continue;
@@ -343,10 +344,13 @@ function renderMatchReport(data) {
 function renderTrainingReport(data) {
   const words = developmentWords[locale];
   developmentContent.append(developmentElement("p", [
-    developmentDate(data.due_at ?? data.week_start, !data.due_at), trainingCaption(data),
+    data.due_at ? trainingTime(data.due_at, data.zone) : developmentDate(data.week_start, true),
+    trainingCaption(data),
   ].join(" · "), "player-meta"));
   if (data.status === "cancelled" || !data.results.length) {
-    developmentContent.append(developmentElement("p", data.status === "cancelled" ? words.cancelled : navMessages[locale].empty));
+    const reason = data.results[0]?.reason;
+    developmentContent.append(developmentElement("p", data.status === "cancelled"
+      ? trainingWords[locale].reasons[reason] ?? words.cancelled : navMessages[locale].empty));
     return;
   }
   for (const player of data.results) {

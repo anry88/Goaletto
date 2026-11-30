@@ -74,7 +74,7 @@ const languages = {
     noEvents: "Событий нет",
     unknownOpponent: "Соперник не определён",
     competitions: {league: "Лига", cup: "Кубок", champions: "Кубок чемпионов", friendly: "Товарищеский матч", training: "Тренировка"},
-    statuses: {finished: "Завершён", applied: "Проведена", live: "Идёт", paused: "Приостановлен"},
+    statuses: {finished: "Завершён", applied: "Проведена", cancelled: "Отменена", live: "Идёт", paused: "Приостановлен"},
     aggregate: "Общий счёт",
     penalties: "Пенальти",
     clubBack: "← Клуб",
@@ -132,7 +132,7 @@ const languages = {
     noEvents: "No events",
     unknownOpponent: "Opponent to be confirmed",
     competitions: {league: "League", cup: "Cup", champions: "Champions Cup", friendly: "Friendly", training: "Training"},
-    statuses: {finished: "Finished", applied: "Completed", live: "Live", paused: "Paused"},
+    statuses: {finished: "Finished", applied: "Completed", cancelled: "Cancelled", live: "Live", paused: "Paused"},
     aggregate: "Aggregate",
     penalties: "Penalties",
     clubBack: "← Club",
@@ -183,6 +183,10 @@ function validRoute(value) {
   }
   if (value.view === "calendar") {
     return {view: "calendar", arg: [1, 2, 3].includes(value.arg) ? value.arg : 1};
+  }
+  if (value.view === "training") {
+    return typeof value.arg === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.arg)
+      ? {view: "training", arg: value.arg} : {view: "training"};
   }
   if (["home", "squad", "match"].includes(value.view) || hasSection(value.view)) {
     return {view: value.view};
@@ -284,7 +288,7 @@ function setLocale(language) {
 function showPanel(panel) {
   for (const section of [
     clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel,
-    sectionPanel, developmentPanel, lineupPanel,
+    sectionPanel, developmentPanel, lineupPanel, trainingPanel,
   ]) {
     section.hidden = section !== panel;
   }
@@ -419,6 +423,7 @@ function goTo(destination) {
   if (target.view === "match") return loadMatch();
   if (target.view === "player") return loadPlayer(target.arg);
   if (target.view === "lineup") return loadLineup();
+  if (target.view === "training") return loadTraining(target.arg);
   if (isDevelopmentView(target.view)) return loadDevelopment(target);
   return loadSection(target.view);
 }
@@ -651,7 +656,7 @@ function renderCalendar(data) {
       const home = event.home ?? words.unknownOpponent;
       const away = event.away ?? words.unknownOpponent;
       heading.textContent = event.competition === "training"
-        ? words.competitions.training
+        ? [words.competitions.training, event.focus && trainingCaption(event)].filter(Boolean).join(" · ")
         : `${home} ${event.score ? event.score.join(":") : "—"} ${away}`;
       if (event.competition === "training") {
         label.textContent = words.statuses[event.status] ?? "";
@@ -666,12 +671,15 @@ function renderCalendar(data) {
       if (label.textContent) item.append(label);
       item.append(heading);
       if (meta.textContent) item.append(meta);
-      if (event.id && ["finished", "applied"].includes(event.status)) {
+      if (event.id && ["finished", "applied", "cancelled"].includes(event.status)) {
         const training = event.competition === "training";
         item.append(asLink(
           developmentWords[locale].report,
           () => openDevelopment({view: training ? "training-report" : "report", arg: event.id}),
         ));
+      }
+      if (event.competition === "training" && event.status === "scheduled") {
+        item.append(asLink(trainingWords[locale].open, () => openDevelopment({view: "training", arg: day.day})));
       }
       group.append(item);
     }
@@ -746,11 +754,6 @@ function renderOverview(view, data, unavailable = false) {
     sectionActions.append(asLink(sectionTitle(target, locale), () => {
       returnRoute = route;
       goTo({view: target});
-    }));
-  }
-  if (view === "training" && !unavailable) {
-    sectionActions.append(asLink(developmentWords[locale].trainingHistory, () => {
-      openDevelopment({view: "training-history"});
     }));
   }
   if (view === "seasons" && !unavailable) {
@@ -863,6 +866,7 @@ if (launch) {
     if (!playerPanel.hidden && currentPlayer) loadPlayer(currentPlayer);
     else if (!developmentPanel.hidden) loadDevelopment(route);
     else if (!lineupPanel.hidden) loadLineup();
+    else if (!trainingPanel.hidden) loadTraining(route.arg);
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!matchPanel.hidden) loadMatch();
@@ -889,6 +893,7 @@ if (launch) {
   playerBack.addEventListener("click", goBack);
   document.querySelector("#development-back").addEventListener("click", goBack);
   document.querySelector("#lineup-back").addEventListener("click", goBack);
+  document.querySelector("#training-back").addEventListener("click", goBack);
   choose.addEventListener("click", chooseClub);
   sectionBack.addEventListener("click", goBack);
   entryHelp.addEventListener("click", () => loadSection("help"));

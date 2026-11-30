@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from goaletto.application import (
     academy,
@@ -25,6 +26,7 @@ from goaletto.application import (
     training_reports,
 )
 from goaletto.application.game_actions import PermissionDenied, owned_club
+from goaletto.application.training_staff import staff_roster
 from goaletto.domain.lineup import (
     ATT_POSITIONS,
     DEF_POSITIONS,
@@ -33,10 +35,14 @@ from goaletto.domain.lineup import (
     MID_POSITIONS,
 )
 from goaletto.domain.match_types import Instruction, Mentality
+from goaletto.domain.staff_effects import POLICY as LEGACY_TRAINING_STAFF_POLICY
+from goaletto.domain.training import LEGACY_SPECIALISTS, SPECIALISTS, Focus, Intensity
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import (
     Manager,
     PaySupportRequest,
+    Person,
+    Player,
     StarOrder,
     StarPayment,
     TrainingPlan,
@@ -76,6 +82,77 @@ def _document(row: Any, *omitted: str) -> dict[str, Any]:
     return {f.name: getattr(row, f.name) for f in fields(row) if f.name not in omitted}
 
 
+def _training_plan(plan: TrainingPlan | None) -> dict[str, Any] | None:
+    data = _take(plan, "id", "status", "focus", "intensity", "due_at", "executor_id", "week_start")
+    if data is not None and plan is not None and plan.status == "cancelled":
+        data["reason"] = plan.results[0].get("reason") if plan.results else None
+    return data
+
+
+async def _training_editor(
+    session: AsyncSession,
+    club_id: UUID,
+    screen: training.TrainingScreen,
+    manager: Manager | None,
+    now: datetime,
+) -> dict[str, Any]:
+    roster = await staff_roster(session, club_id, now)
+    plan = screen.plan
+    pinned: dict[str, Any] | None = None
+    if plan is not None and plan.staff_snapshot:
+        focus = Focus(plan.focus)
+        specialist = (
+            LEGACY_SPECIALISTS
+            if plan.staff_snapshot.get("policy") == LEGACY_TRAINING_STAFF_POLICY
+            else SPECIALISTS
+        ).get(focus, "head_coach")
+        pinned = plan.staff_snapshot.get("roles", {}).get(specialist)
+    ids = {UUID(row["person_id"]) for row in roster.values()}
+    if pinned:
+        ids.add(UUID(pinned["person_id"]))
+    coaches = {
+        person_id: name
+        for person_id, name in (
+            await session.execute(select(Person.id, Person.name).where(Person.id.in_(ids)))
+        ).all()
+    }
+    preferred = training.preferred_training_time(screen.week_start, manager)
+    eligible = await session.scalars(
+        select(Player.person_id).where(
+            Player.person_id.in_([m.id for m in screen.members]),
+            (Player.injured_until.is_(None))
+            | (Player.injured_until <= max(now, screen.week_start)),
+        )
+    )
+    editable = (
+        plan is None
+        or plan.status == "cancelled"
+        or (plan.status == "scheduled" and now < plan.due_at)
+    )
+    return {
+        **_document(screen, "plan", "last_result"),
+        "plan": _training_plan(plan),
+        "last_result": _training_plan(screen.last_result),
+        "selection_due_at": preferred,
+        "preferred_kickoff_minute": manager.preferred_kickoff_minute if manager else None,
+        "can_select": editable and not screen.blocked and preferred > now,
+        "can_cancel": bool(plan and plan.status == "scheduled" and now < plan.due_at),
+        "eligible_executors": list(eligible),
+        "intensities": tuple(Intensity),
+        "pinned_coach": coaches.get(UUID(pinned["person_id"])) if pinned else None,
+        "focus_options": [
+            {
+                "focus": focus,
+                "role": role,
+                "coach": coaches.get(UUID(roster[role]["person_id"])) if role in roster else None,
+                "available": focus in screen.available,
+            }
+            for focus in Focus
+            for role in (SPECIALISTS.get(focus, "head_coach"),)
+        ],
+    }
+
+
 async def load_form(
     database: Database,
     telegram_id: int,
@@ -112,16 +189,14 @@ async def load_form(
                 training_screen = await training.load_training(
                     session, actor, record=False, day=requested
                 )
-                value = _document(training_screen, "plan", "last_result")
-                for name in ("plan", "last_result"):
-                    value[name] = _take(
-                        getattr(training_screen, name),
-                        "id",
-                        "status",
-                        "focus",
-                        "intensity",
-                        "due_at",
-                    )
+                _, club = await owned_club(session, actor)
+                value = await _training_editor(
+                    session,
+                    club.id,
+                    training_screen,
+                    await session.get(Manager, actor.manager_id),
+                    now,
+                )
             case "market":
                 market_screen = await market.load_market(session, actor, page, record=False)
                 value = _document(market_screen, "items", "sell_candidates")
@@ -224,7 +299,7 @@ async def load_form(
                         .where(
                             TrainingPlan.club_id == club.id,
                             TrainingPlan.ownership_id == owner.id,
-                            TrainingPlan.status == "applied",
+                            TrainingPlan.status.in_(("applied", "cancelled")),
                         )
                         .order_by(TrainingPlan.week_start.desc(), TrainingPlan.id)
                         .offset(page * TRAINING_HISTORY_PAGE_SIZE)
@@ -235,8 +310,7 @@ async def load_form(
                     "page": page,
                     "has_next": len(plans) > TRAINING_HISTORY_PAGE_SIZE,
                     "entries": [
-                        _take(plan, "id", "focus", "intensity", "week_start")
-                        for plan in plans[:TRAINING_HISTORY_PAGE_SIZE]
+                        _training_plan(plan) for plan in plans[:TRAINING_HISTORY_PAGE_SIZE]
                     ],
                 }
             case "training-report" if object_id is not None:
@@ -249,10 +323,12 @@ async def load_form(
                     or plan.ownership_id != owner.id
                 ):
                     raise PermissionDenied("Training report unavailable")
+                manager = await session.get(Manager, actor.manager_id)
                 value = {
                     **_document(await training_reports.report_details(session, plan)),
                     "due_at": plan.due_at,
                     "applied_at": plan.applied_at,
+                    "zone": manager.timezone_name if manager else "UTC",
                 }
             case "stars":
                 orders = (

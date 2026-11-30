@@ -565,6 +565,66 @@ h1 {
   margin: 0;
 }
 
+.training-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.2rem, 1fr));
+  gap: 0.45rem;
+  margin-block: 0.75rem;
+}
+
+.training-days button {
+  padding: 0.5rem;
+  text-align: center;
+}
+
+.training-days button[aria-current] {
+  color: var(--light);
+  background: var(--moss);
+}
+
+.training-days small {
+  margin-inline-start: 0.3rem;
+}
+
+.training-field {
+  display: grid;
+  gap: 0.25rem;
+  margin-block: 0.55rem;
+  font-weight: 650;
+}
+
+.training-field select,
+.training-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.35rem;
+  color: var(--ink);
+  background: var(--light);
+  font: inherit;
+}
+
+#training-content .offer,
+.training-confirmation .action {
+  width: 100%;
+  margin-block: 0.3rem;
+}
+
+.training-clock {
+  margin-block: 0.7rem;
+  padding: 0.65rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.35rem;
+}
+
+.training-clock summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
 #development-pages {
   flex-wrap: wrap;
 }

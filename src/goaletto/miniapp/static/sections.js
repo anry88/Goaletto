@@ -94,8 +94,6 @@ function overviewRows(key, d, locale) {
   const money = (value) => value == null ? "—" : n.format(value);
   const when = (value) => value ? new Date(value).toLocaleString(locale, {dateStyle: "medium", timeStyle: "short"}) : "—";
   switch (key) {
-    case "training":
-      return [[l.nextPlan, d.plan ? when(d.plan.due_at) : l.noPlan]];
     case "market":
       return (d.items ?? []).map((item) => [item.player.name, money(item.highest?.amount ?? item.auction.initial_price)]);
     case "staff":
