@@ -87,8 +87,9 @@ function matchEventAction(event, fromDetail = false) {
     return asLink(l.report, () => openDevelopment({view:"report", arg:event.id}));
   }
   if (fromDetail || !["live", "paused", "scheduled", "unannounced"].includes(event.status)) return null;
-  return asLink(["live", "paused"].includes(event.status) ? l.live : l.detail,
-    () => openDevelopment({view:"match-detail", arg:event.id}));
+  const active = ["live", "paused"].includes(event.status);
+  return asLink(active ? l.live : l.detail,
+    () => openDevelopment({view:active ? "live-match" : "match-detail", arg:event.id}));
 }
 
 function tournamentDate(day) {
@@ -122,8 +123,9 @@ function renderFixtureDetail(event) {
   }
   const action = matchEventAction(event, true);
   if (action) managementContent.append(action);
-  if (["live", "paused"].includes(event.status)) {
-    managementContent.append(asLink(l.refresh, () => loadTournament(route)));
+  if (event.own && event.kickoff && ["scheduled", "live", "paused"].includes(event.status)) {
+    managementContent.append(asLink(liveWords[locale].view,
+      () => openDevelopment({view:"live-match",arg:event.id})));
   }
 }
 

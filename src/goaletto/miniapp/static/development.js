@@ -295,6 +295,8 @@ function renderReports(target, data) {
 }
 
 function renderMatchReport(data) {
+  developmentContent.append(asLink(liveWords[locale].replay,
+    () => openDevelopment({view:"live-match",arg:data.fixture_id})));
   const words = developmentWords[locale];
   developmentContent.append(developmentElement("p", matchCaption(data), "player-meta"));
   if (data.aggregate) {

@@ -2,9 +2,12 @@
 
 from datetime import UTC, datetime
 
-from goaletto.application.schedule import ScheduleEntry, load_schedule
+from sqlalchemy import or_, select
+
+from goaletto.application.schedule import ScheduleEntry, describe_matches, load_schedule
 from goaletto.domain.kickoff import local_datetime
 from goaletto.infrastructure.database import Database
+from goaletto.infrastructure.models import Fixture, FixturePlan, OwnershipPeriod
 from goaletto.miniapp.auth import read_actor
 
 
@@ -59,24 +62,47 @@ async def load_next_match(database: Database, telegram_id: int, now: datetime) -
     async with database.transaction() as session:
         actor = await read_actor(session, telegram_id, now)
         screen = await load_schedule(session, actor, record=False, days_per_page=11)
-    candidates = (
-        entry
-        for day in screen.days
-        for entry in day.entries
-        if entry.competition != "training"
-        and entry.status in {"scheduled", "unannounced"}
-        and (entry.kickoff is None or entry.kickoff >= now)
-    )
-    entry = min(
-        candidates,
-        key=lambda entry: (
-            entry.day,
-            entry.kickoff is None,
-            entry.kickoff or datetime.max.replace(tzinfo=UTC),
-            entry.id,
-        ),
-        default=None,
-    )
+        active_plan = await session.scalar(
+            select(FixturePlan)
+            .join(Fixture, Fixture.id == FixturePlan.id)
+            .join(
+                OwnershipPeriod,
+                or_(
+                    Fixture.home_club_id == OwnershipPeriod.club_id,
+                    Fixture.away_club_id == OwnershipPeriod.club_id,
+                ),
+            )
+            .where(
+                OwnershipPeriod.id == screen.ownership_id, Fixture.status.in_(("live", "paused"))
+            )
+            .order_by(Fixture.scheduled_start_at, Fixture.id)
+            .limit(1)
+        )
+        entry: ScheduleEntry | None
+        if active_plan:
+            owner = await session.get(OwnershipPeriod, screen.ownership_id)
+            assert owner is not None
+            (current,) = await describe_matches(session, owner.club_id, [active_plan])
+            entry = current
+        else:
+            candidates = (
+                entry
+                for day in screen.days
+                for entry in day.entries
+                if entry.competition != "training"
+                and entry.status in {"scheduled", "unannounced"}
+                and (entry.kickoff is None or entry.kickoff >= now)
+            )
+            entry = min(
+                candidates,
+                key=lambda entry: (
+                    entry.day,
+                    entry.kickoff is None,
+                    entry.kickoff or datetime.max.replace(tzinfo=UTC),
+                    entry.id,
+                ),
+                default=None,
+            )
     if entry is None:
         return {"match": None}
     return {

@@ -177,6 +177,7 @@ let retryIsWrite = false;
 
 function validRoute(value) {
   if (!value || typeof value.view !== "string") return null;
+  if (value.view === "live-match") return isLiveRoute(value) ? {view:value.view,arg:value.arg} : null;
   if (isDevelopmentView(value.view)) return validDevelopmentRoute(value);
   if (isFinanceView(value.view)) return validFinanceRoute(value);
   if (isFacilityView(value.view)) return validFacilityRoute(value);
@@ -299,13 +300,14 @@ function setLocale(language) {
 }
 
 function showPanel(panel) {
+  if (panel !== liveMatchPanel) stopLiveMatch();
   if (panel !== facilitiesPanel && facilityConfirm.open) facilityConfirm.close();
   if (panel !== marketPanel && marketConfirm.open) marketConfirm.close();
   if (panel !== managementPanel && managementConfirm.open) managementConfirm.close();
   for (const section of [
     clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel,
     sectionPanel, developmentPanel, lineupPanel, trainingPanel, financePanel, facilitiesPanel,
-    marketPanel, managementPanel,
+    marketPanel, managementPanel, liveMatchPanel,
   ]) {
     section.hidden = section !== panel;
   }
@@ -447,6 +449,7 @@ function goTo(destination) {
   if (target.view === "squad") return loadSquad();
   if (target.view === "calendar") return loadCalendar(target.arg);
   if (target.view === "match") return loadMatch();
+  if (target.view === "live-match") return loadLiveMatch(target.arg);
   if (target.view === "player") return loadPlayer(target.arg);
   if (target.view === "lineup") return loadLineup();
   if (target.view === "training") return loadTraining(target.arg);
@@ -731,14 +734,19 @@ function renderMatch(data) {
   const words = languages[locale];
   document.querySelector("#match-title").textContent = words.nextMatch;
   const card = document.querySelector("#match-card");
-  document.querySelector("#match-edit-lineup").hidden = !data.match;
+  const active = ["live", "paused"].includes(data.match?.status);
+  document.querySelector("#match-edit-lineup").hidden = !data.match || active;
+  const watch = document.querySelector("#match-watch");
+  watch.hidden = !data.match?.kickoff || !data.match.own;
+  watch.textContent = liveWords[locale].view;
+  watch.onclick = () => openDevelopment({view:"live-match",arg:data.match.id});
   const empty = document.querySelector("#match-empty");
   const match = data.match;
   card.hidden = !match;
   empty.hidden = Boolean(match);
   if (match) {
     document.querySelector("#match-competition").textContent = [
-      words.competitions[match.competition], words.venues[match.venue],
+      words.competitions[match.competition], words.venues[match.venue], words.statuses[match.status],
     ].filter(Boolean).join(" · ");
     const teams = document.querySelector("#match-teams");
     teams.replaceChildren();
@@ -894,7 +902,7 @@ if (launch) {
     else if (!financePanel.hidden) loadFinance(route);
     else if (!facilitiesPanel.hidden) loadFacility(route);
     else if (!marketPanel.hidden) loadMarket(route);
-    else if (!managementPanel.hidden) goTo(route);
+    else if (!managementPanel.hidden || !liveMatchPanel.hidden) goTo(route);
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!matchPanel.hidden) loadMatch();

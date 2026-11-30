@@ -863,3 +863,86 @@ h1 {
   background: var(--light);
   font-weight: 700;
 }
+
+.live-board {
+  margin: .75rem 0;
+  padding: .8rem;
+  background: #122f26;
+  color: #f9f3e5;
+  border-radius: 13px;
+}
+
+.live-scoreboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
+  align-items: center;
+  gap: .65rem;
+  text-align: center;
+}
+
+.live-team {
+  overflow-wrap: anywhere;
+  position: relative;
+  padding-top: .55rem;
+  font-size: clamp(.78rem, 3.8vw, 1.05rem);
+}
+
+.live-team::before {
+  content: "";
+  position: absolute;
+  width: .39rem;
+  height: .39rem;
+  border: 1px solid #f9f3e5;
+  border-radius: 50%;
+  background: var(--team-color);
+  top: 0;
+  left: calc(50% - .195rem);
+}
+
+.live-score {
+  font-size: clamp(1.45rem, 7vw, 2.05rem);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-board p {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  margin: .5rem 0;
+}
+
+#live-field {
+  width: 100%;
+  height: auto;
+  display: block;
+  margin-top: .6rem;
+  border-radius: 9px;
+}
+
+#live-pitch {
+  position: relative;
+}
+
+.live-board .live-episode {
+  color: #ffe09a;
+  font-size: .91rem;
+}
+
+.live-events {
+  padding: 0;
+  margin: .65rem 0 .85rem;
+  list-style: none;
+}
+
+.live-events li {
+  display: grid;
+  grid-template-columns: 3rem 1fr;
+  border-bottom: 1px solid var(--line);
+  gap: .5rem;
+  padding: .6rem .25rem;
+}
+
+.live-events span {
+  color: var(--burgundy);
+  font-variant-numeric: tabular-nums;
+}

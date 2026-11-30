@@ -18,6 +18,8 @@
     <script defer src="/staff.js"></script>
     <script defer src="/tournaments.js"></script>
     <script defer src="/settings.js"></script>
+    <script defer src="/live-pitch.js"></script>
+    <script defer src="/live.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -126,7 +128,30 @@
           <p id="match-lineup"></p>
         </article>
         <button id="match-edit-lineup" class="text-button" type="button" hidden></button>
+        <button id="match-watch" class="action" type="button" hidden></button>
         <button id="match-calendar" class="text-button" type="button"></button>
+      </section>
+      <section id="live-match-panel" aria-labelledby="live-title" hidden>
+        <button id="live-back" class="text-button" type="button"></button>
+        <h1 id="live-title"></h1>
+        <div class="live-board">
+          <div class="live-scoreboard">
+            <strong id="live-home" class="live-team"></strong>
+            <strong id="live-score" class="live-score"></strong>
+            <strong id="live-away" class="live-team"></strong>
+          </div>
+          <p id="live-time"></p>
+          <p id="live-penalties" hidden></p>
+          <div id="live-pitch"><canvas id="live-field" width="896" height="576" role="img"></canvas></div>
+          <p id="live-episode" class="live-episode" role="status" hidden></p>
+        </div>
+        <button id="live-mode" class="text-button" type="button"></button>
+        <ul id="live-events" class="live-events" hidden></ul>
+        <details class="finance-detail">
+          <summary id="live-stat-title"></summary>
+          <div id="live-stat-lines"></div>
+        </details>
+        <div id="live-actions"></div>
       </section>
       <section id="lineup-panel" aria-labelledby="lineup-title" hidden>
         <button id="lineup-back" class="text-button" type="button"></button>
