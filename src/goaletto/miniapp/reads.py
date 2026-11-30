@@ -13,7 +13,6 @@ from goaletto.application import (
     candidates,
     club_country,
     club_rename,
-    finances,
     friendly,
     history,
     lineup,
@@ -27,6 +26,12 @@ from goaletto.application import (
 )
 from goaletto.application.game_actions import PermissionDenied, owned_club
 from goaletto.application.training_staff import staff_roster
+from goaletto.domain.finances import (
+    SCOUT_SEARCH_DAYS,
+    STADIUM_CAPACITIES,
+    STADIUM_PRICES,
+    scout_mission_fee,
+)
 from goaletto.domain.lineup import (
     ATT_POSITIONS,
     DEF_POSITIONS,
@@ -35,6 +40,7 @@ from goaletto.domain.lineup import (
     MID_POSITIONS,
 )
 from goaletto.domain.match_types import Instruction, Mentality
+from goaletto.domain.stadium import stadium_level
 from goaletto.domain.staff_effects import POLICY as LEGACY_TRAINING_STAFF_POLICY
 from goaletto.domain.training import LEGACY_SPECIALISTS, SPECIALISTS, Focus, Intensity
 from goaletto.infrastructure.database import Database
@@ -49,6 +55,7 @@ from goaletto.infrastructure.models import (
 )
 from goaletto.miniapp.auth import read_actor
 from goaletto.miniapp.commands import JSON_VALUE
+from goaletto.miniapp.finance import finance_read
 from goaletto.miniapp.squad import match_portrait
 from goaletto.presentation.person_names import person_name
 
@@ -208,6 +215,9 @@ async def load_form(
                         "player": _take(item.person, "id", "name", "age", "country_code"),
                         "seller": item.seller_name,
                         "highest": _take(item.highest, "amount"),
+                        "price": str(
+                            item.highest.amount if item.highest else item.auction.initial_price
+                        ),
                     }
                     for item in market_screen.items
                 ]
@@ -237,6 +247,11 @@ async def load_form(
                     }
                     for item in scout_screen.findings
                 ]
+                value["search_fees"] = {
+                    str(days): str(scout_mission_fee(scout_screen.skill, days))
+                    for days in SCOUT_SEARCH_DAYS
+                    if scout_screen.scout is not None
+                }
             case "staff" | "free-agents" | "staff-market":
                 staff_screen = (
                     await candidates.load_club_staff(session, actor, record=False)
@@ -264,13 +279,14 @@ async def load_form(
                 value["expansion"] = _take(
                     stadium_screen.expansion, "id", "status", "to_capacity", "due_at", "cost"
                 )
-            case "finances":
-                finances_screen = await finances.load_finances(session, actor, page, record=False)
-                value = _document(finances_screen, "entries", "last_cycle", "sponsorship")
-                value["entries"] = [
-                    _take(item, "kind", "cash_delta", "balance_after", "occurred_at")
-                    for item in finances_screen.entries
-                ]
+                level = stadium_level(stadium_screen.capacity)
+                value["next_expansion"] = (
+                    {"capacity": STADIUM_CAPACITIES[level], "cost": str(STADIUM_PRICES[level])}
+                    if stadium_screen.expansion is None and level < len(STADIUM_CAPACITIES)
+                    else None
+                )
+            case "finances" | "finance-cycles" | "finance-cycle":
+                value = await finance_read(session, actor, resource, page=page, object_id=object_id)
             case "friendly":
                 value = _document(await friendly.load_friendly_screen(session, actor, record=False))
             case "friendly-dates":

@@ -48,6 +48,8 @@ const navMessages = {
     nextPlan: "Тренировка", expanding: "Расширение", scout: "Скаут", name: "Название",
     language: "Язык", reminders: "Напоминания", yes: "Включены", no: "Выключены",
     season: "Сезон", noPlan: "Не запланирована", noScout: "Не нанят", noCountry: "Не выбрана",
+    fee: "Цена", cycleWage: "Зарплата за 4 дня", upgrade: "Следующее улучшение",
+    expansionPrice: "Расширение до", searchDays: (days) => `Поиск · ${days} дн.`,
   },
   en: {
     sections: "Club sections", retry: "Retry", empty: "Nothing here yet.",
@@ -70,6 +72,8 @@ const navMessages = {
     nextPlan: "Training", expanding: "Expansion", scout: "Scout", name: "Name",
     language: "Language", reminders: "Reminders", yes: "On", no: "Off",
     season: "Season", noPlan: "None scheduled", noScout: "None hired", noCountry: "Not selected",
+    fee: "Fee", cycleWage: "Four-day wage", upgrade: "Next upgrade",
+    expansionPrice: "Expansion to", searchDays: (days) => `Search · ${days} days`,
   },
 };
 
@@ -91,26 +95,31 @@ function sectionTitle(key, locale) {
 function overviewRows(key, d, locale) {
   const l = navMessages[locale];
   const n = new Intl.NumberFormat(locale);
-  const money = (value) => value == null ? "—" : n.format(value);
-  const when = (value) => value ? new Date(value).toLocaleString(locale, {dateStyle: "medium", timeStyle: "short"}) : "—";
+  const money = (value) => value == null ? "—" : n.format(BigInt(value));
+  const terms = (fee, wage) => `${l.fee} ${money(fee)} · ${l.cycleWage} ${money(wage)}`;
   switch (key) {
     case "market":
-      return (d.items ?? []).map((item) => [item.player.name, money(item.highest?.amount ?? item.auction.initial_price)]);
+      return (d.items ?? []).map((item) => [item.player.name, money(item.price ?? item.auction.initial_price)]);
     case "staff":
       return (d.employed ?? []).map((item) => [item[1], item[3]]);
     case "staff-market":
     case "free-agents":
-      return (d.items ?? []).map((item) => [item.person.name, money(item.offer.fee)]);
+      return (d.items ?? []).map((item) => [item.person.name, terms(item.offer.fee, item.offer.weekly_rate)]);
     case "scout":
-      return [[l.scout, d.scout?.name ?? l.noScout], ...(d.findings ?? []).map((item) => [item.person.name, money(item.terms.fee)])];
-    case "academy":
-      return [[l.level, d.level], ...(d.candidates ?? []).map((item) => [item.name, item.position])];
-    case "stadium":
-      return [[l.capacity, money(d.capacity)], [l.supporters, money(d.supporters)], [l.expanding, d.expansion ? money(d.expansion.to_capacity) : null]];
-    case "finances":
       return [
-        [l.balance, money(d.balance)], [l.reserved, money(d.reserved)],
-        [l.wages, money(d.weekly_player_wages + d.weekly_staff_wages)], [l.income, money(d.sponsor)],
+        [l.scout, d.scout?.name ?? l.noScout],
+        ...Object.entries(d.search_fees ?? {}).map(([days, fee]) => [l.searchDays(days), money(fee)]),
+        ...(d.findings ?? []).map((item) => [item.person.name, terms(item.terms.fee, item.terms.cycle_rate)]),
+      ];
+    case "academy":
+      return [[l.level, d.level], [l.upgrade, d.next_upgrade_cost == null ? null : money(d.next_upgrade_cost)],
+        ...(d.candidates ?? []).map((item) => [item.name, item.position])];
+    case "stadium":
+      return [
+        [l.capacity, money(d.capacity)], [l.supporters, money(d.supporters)],
+        [l.expanding, d.expansion ? money(d.expansion.to_capacity) : null],
+        [d.next_expansion ? `${l.expansionPrice} ${money(d.next_expansion.capacity)}` : l.upgrade,
+          d.next_expansion ? money(d.next_expansion.cost) : null],
       ];
     case "friendly":
       return [...(d.incoming ?? []), ...(d.outgoing ?? []), ...(d.recent ?? [])]

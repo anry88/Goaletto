@@ -177,6 +177,7 @@ let retryIsWrite = false;
 function validRoute(value) {
   if (!value || typeof value.view !== "string") return null;
   if (isDevelopmentView(value.view)) return validDevelopmentRoute(value);
+  if (isFinanceView(value.view)) return validFinanceRoute(value);
   if (value.view === "player") {
     return typeof value.arg === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.arg)
       ? {view: "player", arg: value.arg} : null;
@@ -288,7 +289,7 @@ function setLocale(language) {
 function showPanel(panel) {
   for (const section of [
     clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel,
-    sectionPanel, developmentPanel, lineupPanel, trainingPanel,
+    sectionPanel, developmentPanel, lineupPanel, trainingPanel, financePanel,
   ]) {
     section.hidden = section !== panel;
   }
@@ -424,6 +425,7 @@ function goTo(destination) {
   if (target.view === "player") return loadPlayer(target.arg);
   if (target.view === "lineup") return loadLineup();
   if (target.view === "training") return loadTraining(target.arg);
+  if (isFinanceView(target.view)) return loadFinance(target);
   if (isDevelopmentView(target.view)) return loadDevelopment(target);
   return loadSection(target.view);
 }
@@ -867,6 +869,7 @@ if (launch) {
     else if (!developmentPanel.hidden) loadDevelopment(route);
     else if (!lineupPanel.hidden) loadLineup();
     else if (!trainingPanel.hidden) loadTraining(route.arg);
+    else if (!financePanel.hidden) loadFinance(route);
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!matchPanel.hidden) loadMatch();
@@ -894,6 +897,7 @@ if (launch) {
   document.querySelector("#development-back").addEventListener("click", goBack);
   document.querySelector("#lineup-back").addEventListener("click", goBack);
   document.querySelector("#training-back").addEventListener("click", goBack);
+  document.querySelector("#finance-back").addEventListener("click", goBack);
   choose.addEventListener("click", chooseClub);
   sectionBack.addEventListener("click", goBack);
   entryHelp.addEventListener("click", () => loadSection("help"));

@@ -483,7 +483,9 @@ function renderPlayerActions(player) {
         asLink(words.release, () => sendCommand("player.release.confirm", {release_id: quote.id}, ownerId,
           () => {
             actions.replaceChildren();
-            display(developmentElement("p", words.released), asLink(languages[locale].squadBack, goBack));
+            display(developmentElement("p", words.released),
+              asLink(sectionTitle("finances", locale), () => openDevelopment({view: "finances"})),
+              asLink(languages[locale].squadBack, goBack));
           }, () => { note.textContent = words.releaseUnavailable; })),
         cancel());
     }, () => { note.textContent = words.releaseUnavailable; });
