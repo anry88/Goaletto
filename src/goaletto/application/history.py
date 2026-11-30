@@ -69,6 +69,7 @@ class ClubResultEntry:
     outcome: str  # win/draw/loss from the owned club's perspective
     competition: str = "league"
     penalties: tuple[int, int] | None = None
+    report_available: bool = True
 
 
 @dataclass(frozen=True)
@@ -372,6 +373,7 @@ async def get_club_results(
     *,
     season_id: UUID | None = None,
     record: bool = True,
+    allow_unavailable_reports: bool = False,
 ) -> ClubResultsPage:
     _validate_page(page)
     if season_id is not None and not isinstance(season_id, UUID):
@@ -417,31 +419,56 @@ async def get_club_results(
         ).all()
         receipts_by_fixture = {r.fixture_id: r for r in receipt_rows}
     entries: list[ClubResultEntry] = []
+    fallback_names: dict[UUID, str] = {}
     for fixture in fixtures:
         match = matches_by_fixture.get(fixture.id)
-        if match is None:
-            raise ValueError("Fixture has no match checkpoint")
         receipt = receipts_by_fixture.get(fixture.id)
         if receipt is None:
             raise ValueError("Finished fixture has no immutable result receipt")
-        initial = restore_state(match.starting_snapshot)
+        competition = fixture.competition or "league"
+        try:
+            if match is None:
+                raise ValueError("Fixture has no match checkpoint")
+            initial = restore_state(match.starting_snapshot)
+            terminal = (
+                restore_state(match.state)
+                if allow_unavailable_reports or competition in ("cup", "champions")
+                else None
+            )
+            home_name = initial.home.snapshot.name
+            away_name = initial.away.snapshot.name
+            report_available = True
+        except ValueError:
+            if not allow_unavailable_reports:
+                raise
+            if not fallback_names:
+                fallback_names = await _club_names(
+                    session, {id_ for f in fixtures for id_ in (f.home_club_id, f.away_club_id)}
+                )
+            home_name = fallback_names[fixture.home_club_id]
+            away_name = fallback_names[fixture.away_club_id]
+            terminal = None
+            report_available = False
         mine_home = fixture.home_club_id == club.id
         scored = receipt.home_goals if mine_home else receipt.away_goals
         conceded = receipt.away_goals if mine_home else receipt.home_goals
         outcome = "win" if scored > conceded else "draw" if scored == conceded else "loss"
         penalties = None
-        if (fixture.competition or "league") in ("cup", "champions"):
-            terminal = restore_state(match.state)
-            if terminal.knockout and terminal.knockout.shootout:
-                from goaletto.domain.knockout import decide_shootout
+        if (
+            competition in ("cup", "champions")
+            and terminal is not None
+            and terminal.knockout
+            and terminal.knockout.shootout
+        ):
+            from goaletto.domain.knockout import decide_shootout
 
-                shootout = decide_shootout(terminal.knockout.shootout)
-                penalties = (
-                    (shootout.score_a, shootout.score_b)
-                    if terminal.home.snapshot.club_id == terminal.knockout.tie.club_a_id
-                    else (shootout.score_b, shootout.score_a)
-                )
-                outcome = "win" if shootout.winner == club.id else "loss"
+            shootout = decide_shootout(terminal.knockout.shootout)
+            penalties = (
+                (shootout.score_a, shootout.score_b)
+                if terminal.home.snapshot.club_id == terminal.knockout.tie.club_a_id
+                else (shootout.score_b, shootout.score_a)
+            )
+            outcome = "win" if shootout.winner == club.id else "loss"
         entries.append(
             ClubResultEntry(
                 fixture.id,
@@ -450,13 +477,14 @@ async def get_club_results(
                 fixture.scheduled_start_at,
                 fixture.home_club_id,
                 fixture.away_club_id,
-                initial.home.snapshot.name,
-                initial.away.snapshot.name,
+                home_name,
+                away_name,
                 receipt.home_goals,
                 receipt.away_goals,
                 outcome,
-                fixture.competition or "league",
+                competition,
                 penalties,
+                report_available,
             )
         )
     if record:

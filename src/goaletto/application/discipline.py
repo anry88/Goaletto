@@ -37,16 +37,23 @@ async def tournament_scope(session: AsyncSession, fixture: Fixture) -> str | Non
         or (plan.home_club_id, plan.away_club_id) != (fixture.home_club_id, fixture.away_club_id)
     ):
         raise ValueError("Discipline needs an authenticated announced plan")
+    return await plan_scope(session, plan)
+
+
+async def plan_scope(session: AsyncSession, plan: FixturePlan) -> str | None:
+    """The edition for a planned round, including before its kickoff is announced."""
+    if plan.competition == "friendly":
+        return None
     if plan.competition == "league":
-        return f"league:{fixture.season_id}:{fixture.league_id}"
+        return f"league:{plan.season_id}:{plan.league_id}"
     if plan.competition == "cup":
-        return f"cup:{fixture.season_id}"
+        return f"cup:{plan.season_id}"
     if plan.competition == "champions":
         parts = (plan.conditional_ref or "").split(":")
         if len(parts) != 4 or parts[0] != "champions-tie" or parts[2] != "leg":
             raise ValueError("Unknown champions disciplinary scope")
         tie = await session.get(ChampionsTie, UUID(parts[1]))
-        if tie is None or tie.season_id != fixture.season_id:
+        if tie is None or tie.season_id != plan.season_id:
             raise ValueError("Unknown champions tournament")
         return f"champions:{tie.tournament_id}"
     raise ValueError("Unknown disciplinary competition")

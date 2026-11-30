@@ -629,6 +629,25 @@ async def test_results_need_current_ownership_and_receipt() -> None:
         await get_match_report(session(recorder), recorder.actor, recorder.fixture.id)
 
 
+async def test_miniapp_history_keeps_saved_score_when_checkpoint_is_unavailable() -> None:
+    recorder = Recorder()
+    recorder.match.starting_snapshot = {}
+    other = recorder._fixture(4, 1)
+    other_match = recorder._match(other)
+    recorder.fixtures.append(other)
+    recorder.matches.append(other_match)
+    recorder.receipts_by_match[other_match.id] = recorder._receipt(other, other_match)
+
+    page = await get_club_results(
+        session(recorder), recorder.actor, 1, record=False, allow_unavailable_reports=True
+    )
+    recent, fallback = page.entries
+    assert recent.report_available and recent.home_name == "Янтарь"
+    assert not fallback.report_available
+    assert (fallback.home_goals, fallback.away_goals) == (1, 2)
+    assert not recorder.receipt_rows
+
+
 async def test_match_report_uses_frozen_snapshot_not_live_names() -> None:
     recorder = Recorder()
     recorder.person_row.country_code = "UA"

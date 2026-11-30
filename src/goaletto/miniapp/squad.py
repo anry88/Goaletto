@@ -8,12 +8,24 @@ from io import BytesIO
 from uuid import UUID
 
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from goaletto.application.club_view import get_player_card, get_squad_page
-from goaletto.application.game_actions import PermissionDenied
+from goaletto.application.discipline import plan_scope
+from goaletto.application.history import ReportLineupPlayer
+from goaletto.domain.market import MIN_PRICE
 from goaletto.infrastructure.database import Database
-from goaletto.infrastructure.models import AppearanceIdentity, Person, SalaryContract
+from goaletto.infrastructure.models import (
+    AppearanceIdentity,
+    Club,
+    Fixture,
+    FixturePlan,
+    Person,
+    PlayerDiscipline,
+    SalaryContract,
+    Season,
+)
 from goaletto.miniapp.auth import read_actor
 from goaletto.portraits.whole import WholePortraitRecipe, recipe_for_age, render_whole
 from goaletto.presentation.person_names import person_name
@@ -32,11 +44,50 @@ PLAYER_SKILLS = (
 )
 
 
+async def _suspensions(
+    session: AsyncSession, club_id: UUID, person_ids: list[UUID]
+) -> dict[UUID, list[dict[str, str | int]]]:
+    bans = (
+        await session.scalars(
+            select(PlayerDiscipline)
+            .where(PlayerDiscipline.person_id.in_(person_ids), PlayerDiscipline.bans > 0)
+            .order_by(PlayerDiscipline.scope)
+        )
+    ).all()
+    if not bans:
+        return {}
+    pending = await session.scalars(
+        select(FixturePlan)
+        .join(Season, Season.id == FixturePlan.season_id)
+        .outerjoin(Fixture, Fixture.id == FixturePlan.id)
+        .where(
+            Season.status.in_(("scheduled", "active")),
+            FixturePlan.competition != "friendly",
+            or_(
+                FixturePlan.home_club_id == club_id,
+                FixturePlan.away_club_id == club_id,
+                FixturePlan.possible_club_ids.contains([str(club_id)]),
+            ),
+            or_(Fixture.id.is_(None), Fixture.status.in_(("scheduled", "live", "paused"))),
+        )
+    )
+    scopes = {await plan_scope(session, plan) for plan in pending}
+    result: dict[UUID, list[dict[str, str | int]]] = {}
+    for ban in bans:
+        if ban.scope in scopes:
+            result.setdefault(ban.person_id, []).append(
+                {"competition": ban.scope.split(":", 1)[0], "matches": ban.bans}
+            )
+    return result
+
+
 async def load_squad(database: Database, telegram_id: int, now: datetime) -> dict[str, object]:
     async with database.transaction() as session:
         roster = await get_squad_page(
             session, await read_actor(session, telegram_id, now), 1, record=False
         )
+        ids = [member.person_id for member in roster.members]
+        suspensions = await _suspensions(session, roster.club.id, ids)
         rows = await session.execute(
             select(
                 Person.id,
@@ -45,7 +96,7 @@ async def load_squad(database: Database, telegram_id: int, now: datetime) -> dic
                 AppearanceIdentity.catalog_version,
             )
             .join(AppearanceIdentity, AppearanceIdentity.id == Person.appearance_identity_id)
-            .where(Person.id.in_([member.person_id for member in roster.members]))
+            .where(Person.id.in_(ids))
         )
         recipes = {
             person_id: WholePortraitRecipe(version, identity, variant)
@@ -65,6 +116,7 @@ async def load_squad(database: Database, telegram_id: int, now: datetime) -> dic
                 "energy": member.energy_bps / 100,
                 "status": member.status,
                 "injured": member.injured,
+                "suspensions": suspensions.get(member.person_id, []),
                 "thumbnail_webp": _portrait(
                     recipes[member.person_id],
                     member.age,
@@ -116,20 +168,24 @@ async def load_player(
         card = await get_player_card(
             session, await read_actor(session, telegram_id, now), person_id, record=False
         )
-        if card.club_id is None:
-            raise PermissionDenied("Player is outside the current squad")
-        salary = await session.scalar(
-            select(SalaryContract.weekly_rate)
-            .where(
-                SalaryContract.person_id == person_id,
-                SalaryContract.club_id == card.club_id,
-                SalaryContract.role == "player",
-                SalaryContract.started_at <= now,
-                (SalaryContract.ended_at.is_(None)) | (SalaryContract.ended_at > now),
+        salary = None
+        suspensions: list[dict[str, str | int]] = []
+        if card.club_id is not None:
+            suspensions = (await _suspensions(session, card.club_id, [person_id])).get(
+                person_id, []
             )
-            .order_by(SalaryContract.started_at.desc())
-            .limit(1)
-        )
+            salary = await session.scalar(
+                select(SalaryContract.weekly_rate)
+                .where(
+                    SalaryContract.person_id == person_id,
+                    SalaryContract.club_id == card.club_id,
+                    SalaryContract.role == "player",
+                    SalaryContract.started_at <= now,
+                    (SalaryContract.ended_at.is_(None)) | (SalaryContract.ended_at > now),
+                )
+                .order_by(SalaryContract.started_at.desc())
+                .limit(1)
+            )
     visible_positions = dict.fromkeys(
         (card.position, *card.alternative_positions, *card.played_positions)
     )
@@ -138,9 +194,11 @@ async def load_player(
         "name": person_name(card),
         "age": card.age,
         "positions": (card.position, *card.alternative_positions),
-        "form": card.form,
-        "energy": card.energy_bps / 100,
+        "form": card.form if card.club_id is not None else None,
+        "energy": card.energy_bps / 100 if card.club_id is not None else None,
         "status": card.status,
+        "suspensions": suspensions,
+        "sale_minimum": MIN_PRICE if card.status == "active" else None,
         "injury": card.injury_severity,
         "injured_until": (
             card.injured_until.isoformat() if card.injured and card.injured_until else None
@@ -158,3 +216,22 @@ async def load_player(
             card.kit_secondary,
         ),
     }
+
+
+async def match_portrait(
+    session: AsyncSession, club_id: UUID, player: ReportLineupPlayer
+) -> str | None:
+    person = await session.get(Person, player.person_id)
+    club = await session.get(Club, club_id)
+    if person is None or club is None:
+        return None
+    identity = await session.get(AppearanceIdentity, person.appearance_identity_id)
+    if identity is None:
+        return None
+    return await asyncio.to_thread(
+        _portrait,
+        WholePortraitRecipe(identity.catalog_version, identity.id, person.appearance_variant_id),
+        player.age,
+        club.kit_primary,
+        club.kit_secondary,
+    )

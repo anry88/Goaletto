@@ -371,6 +371,63 @@ h1 {
   z-index: 1;
   width: 68px;
   height: 68px;
+}
+
+#club-kit img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0.4rem;
+}
+
+#development-content > .offer,
+#contract-action > .offer,
+.calendar-event > .offer {
+  width: 100%;
+  margin-block: 0.35rem;
+}
+
+#development-content h2 {
+  margin-top: 1.1rem;
+}
+
+#development-content > details {
+  margin-block: 0.5rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.35rem;
+}
+
+#development-content summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+#development-pages {
+  flex-wrap: wrap;
+}
+
+.match-events {
+  padding-inline-start: 1.25rem;
+}
+
+.match-events li + li {
+  margin-top: 0.35rem;
+}
+
+#contract-action {
+  margin-top: 1rem;
+}
+
+#contract-action input {
+  display: block;
+  width: 100%;
+  margin-top: 0.4rem;
+  padding: 0.7rem;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
   border-radius: 0.4rem;
 }
 

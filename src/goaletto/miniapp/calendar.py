@@ -10,6 +10,7 @@ from goaletto.miniapp.auth import read_actor
 
 def _event(entry: ScheduleEntry, zone: str) -> dict[str, object]:
     return {
+        "id": str(entry.id),
         "competition": entry.competition,
         "home": entry.home,
         "away": entry.away,

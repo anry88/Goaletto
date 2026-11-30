@@ -333,7 +333,7 @@ async def get_player_card(
     if player.status == "retired":
         from goaletto.application.history import get_player_matches
 
-        await get_player_matches(session, actor, person_id, 1)
+        await get_player_matches(session, actor, person_id, 1, record=record)
         # History view: no game actions, no club match required. The caller
         # must already hold a current ownership (checked above), so a former
         # owner's stale buttons fail before reaching this branch.

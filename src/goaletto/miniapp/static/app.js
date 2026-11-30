@@ -171,10 +171,12 @@ let offerRequestNeeded = false;
 let feedbackId = null;
 let feedbackDraft = null;
 let returnRoute = null;
+let developmentTrail = [];
 let retryIsWrite = false;
 
 function validRoute(value) {
   if (!value || typeof value.view !== "string") return null;
+  if (isDevelopmentView(value.view)) return validDevelopmentRoute(value);
   if (value.view === "player") {
     return typeof value.arg === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.arg)
       ? {view: "player", arg: value.arg} : null;
@@ -191,7 +193,9 @@ function validRoute(value) {
 function remember() {
   try {
     if (ownerId) {
-      localStorage.setItem(`goaletto:view:${ownerId}`, JSON.stringify({route, back: returnRoute}));
+      localStorage.setItem(`goaletto:view:${ownerId}`, JSON.stringify({
+        route, back: returnRoute, developmentTrail,
+      }));
     }
   } catch {
     // Telegram may block storage; the current WebView can still navigate.
@@ -203,6 +207,8 @@ function rememberedView() {
     if (!ownerId) return null;
     const stored = JSON.parse(localStorage.getItem(`goaletto:view:${ownerId}`));
     returnRoute = validRoute(stored?.back);
+    developmentTrail = Array.isArray(stored?.developmentTrail)
+      ? stored.developmentTrail.slice(-12).map(validRoute).filter(Boolean) : [];
     return validRoute(stored?.route);
   } catch {
     return null;
@@ -218,8 +224,8 @@ function asLink(label, action) {
   return button;
 }
 
-function setRoute(view, arg) {
-  route = arg === undefined ? {view} : {view, arg};
+function setRoute(view, arg, params = {}) {
+  route = arg === undefined ? {view, ...params} : {view, arg, ...params};
   remember();
   if (view === "home") telegram?.BackButton?.hide();
   else telegram?.BackButton?.show();
@@ -227,7 +233,9 @@ function setRoute(view, arg) {
 
 function goBack() {
   if (busy) return;
-  if (returnRoute && route.view !== "player") {
+  if (developmentTrail.length) {
+    goTo(developmentTrail.pop());
+  } else if (returnRoute && route.view !== "player") {
     const target = returnRoute;
     returnRoute = null;
     goTo(target);
@@ -252,6 +260,7 @@ function setLocale(language) {
   openSquad.textContent = words.squad;
   squadBack.textContent = words.clubBack;
   playerBack.textContent = words.squadBack;
+  document.querySelector("#development-back").textContent = developmentWords[locale].back;
   openCalendar.textContent = words.calendar;
   calendarBack.textContent = words.clubBack;
   calendarPrev.textContent = words.previous;
@@ -268,7 +277,10 @@ function setLocale(language) {
 }
 
 function showPanel(panel) {
-  for (const section of [clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel, sectionPanel]) {
+  for (const section of [
+    clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel,
+    sectionPanel, developmentPanel,
+  ]) {
     section.hidden = section !== panel;
   }
 }
@@ -284,10 +296,7 @@ function showNotice(key) {
 function showClub(club) {
   const numbers = new Intl.NumberFormat(locale);
   document.querySelector("#club-name").textContent = [club.flag, club.name].filter(Boolean).join(" ");
-  const kit = document.querySelector("#club-kit");
-  kit.hidden = !club.kit_png;
-  if (club.kit_png) kit.src = `data:image/png;base64,${club.kit_png}`;
-  else kit.removeAttribute("src");
+  setPortrait(document.querySelector("#club-kit"), club.kit_png, 72);
   document.querySelector("#tier").textContent = languages[locale].tier(club.tier);
   document.querySelector("#budget").textContent = numbers.format(BigInt(club.budget));
   document.querySelector("#supporters").textContent = numbers.format(club.supporters);
@@ -359,6 +368,7 @@ function renderHome(data) {
   if (data.club) showClub(data.club);
   else showNotice("noClub");
   returnRoute = null;
+  developmentTrail = [];
   setRoute("home");
 }
 
@@ -403,6 +413,7 @@ function goTo(destination) {
   if (target.view === "calendar") return loadCalendar(target.arg);
   if (target.view === "match") return loadMatch();
   if (target.view === "player") return loadPlayer(target.arg);
+  if (isDevelopmentView(target.view)) return loadDevelopment(target);
   return loadSection(target.view);
 }
 
@@ -488,6 +499,18 @@ function percent(value, precision = 1) {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: precision }).format(value) + "%";
 }
 
+function setPortrait(target, png, size = 96) {
+  target.replaceChildren();
+  target.hidden = !png;
+  if (!png) return;
+  const image = document.createElement("img");
+  image.alt = "";
+  image.width = size;
+  image.height = size;
+  image.src = `data:image/png;base64,${png}`;
+  target.append(image);
+}
+
 function renderSquad(data) {
   const words = languages[locale];
   document.querySelector("#squad-title").textContent = words.squad;
@@ -535,6 +558,7 @@ function renderSquad(data) {
       info.textContent = [
         position, `${words.age} ${member.age}`, `${words.form} ${member.form}/10`,
         `${words.energy} ${percent(member.energy)}`,
+        ...(member.suspensions ?? []).map((ban) => suspensionLabel(ban)),
         member.injured ? words.injured : "", member.status === "last_season" ? words.lastSeason : "",
       ].filter(Boolean).join(" · ");
       details.append(name, info);
@@ -558,11 +582,10 @@ function renderPlayer(player) {
   const words = languages[locale];
   document.querySelector("#player-name").textContent = player.name;
   document.querySelector("#player-caption").textContent = `${player.positions.join(" / ")} · ${words.age} ${player.age}`;
-  const portrait = document.querySelector("#player-portrait");
-  portrait.hidden = !player.portrait_png;
-  if (player.portrait_png) portrait.src = `data:image/png;base64,${player.portrait_png}`;
-  else portrait.removeAttribute("src");
-  const condition = [[words.form, `${player.form}/10`], [words.energy, percent(player.energy)]];
+  setPortrait(document.querySelector("#player-portrait"), player.portrait_png);
+  const condition = player.form == null ? [] : [
+    [words.form, `${player.form}/10`], [words.energy, percent(player.energy)],
+  ];
   if (player.salary !== null) {
     condition.push([words.salary, new Intl.NumberFormat(locale).format(BigInt(player.salary))]);
   }
@@ -571,6 +594,8 @@ function renderPlayer(player) {
     condition.push([words.injuries[player.injury] ?? words.injured, until]);
   }
   if (player.status === "last_season") condition.push([words.lastSeason, ""]);
+  if (player.status === "retired") condition.push([developmentWords[locale].retired, ""]);
+  for (const ban of player.suspensions ?? []) condition.push([suspensionLabel(ban), ban.matches]);
   renderDetails("#player-condition", condition);
   document.querySelector("#skills-title").textContent = words.skills;
   renderDetails("#player-skills", Object.entries(player.skills).map(([key, value]) => [words.skillNames[key], value]));
@@ -578,6 +603,7 @@ function renderPlayer(player) {
   renderDetails("#player-experience", Object.entries(player.experience).map(([key, value]) => [key, percent(value, 4)]));
   showPanel(playerPanel);
   setRoute("player", currentPlayer);
+  renderPlayerActions(player);
 }
 
 function loadPlayer(id) {
@@ -634,6 +660,13 @@ function renderCalendar(data) {
       if (label.textContent) item.append(label);
       item.append(heading);
       if (meta.textContent) item.append(meta);
+      if (event.id && ["finished", "applied"].includes(event.status)) {
+        const training = event.competition === "training";
+        item.append(asLink(
+          developmentWords[locale].report,
+          () => openDevelopment({view: training ? "training-report" : "report", arg: event.id}),
+        ));
+      }
       group.append(item);
     }
     target.append(group);
@@ -707,6 +740,19 @@ function renderOverview(view, data, unavailable = false) {
       returnRoute = route;
       goTo({view: target});
     }));
+  }
+  if (view === "training" && !unavailable) {
+    sectionActions.append(asLink(developmentWords[locale].trainingHistory, () => {
+      openDevelopment({view: "training-history"});
+    }));
+  }
+  if (view === "seasons" && !unavailable) {
+    sectionDetails.hidden = true;
+    for (const season of data.entries ?? []) {
+      const label = `${nav.season} ${season.number} · ${sectionTitle("history", locale)}`;
+      const tier = `${nav.level} ${season.tier}`;
+      sectionActions.append(reportLink(label, tier, {view: "history", arg: season.season_id}));
+    }
   }
   if (view === "settings" && ownerId && !unavailable) {
     const targetLocale = locale === "en" ? "ru" : "en";
@@ -808,6 +854,7 @@ if (launch) {
       return;
     }
     if (!playerPanel.hidden && currentPlayer) loadPlayer(currentPlayer);
+    else if (!developmentPanel.hidden) loadDevelopment(route);
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!matchPanel.hidden) loadMatch();
@@ -828,7 +875,8 @@ if (launch) {
   calendarPrev.addEventListener("click", () => loadCalendar(calendarPage - 1));
   calendarNext.addEventListener("click", () => loadCalendar(calendarPage + 1));
   squadBack.addEventListener("click", loadHome);
-  playerBack.addEventListener("click", loadSquad);
+  playerBack.addEventListener("click", goBack);
+  document.querySelector("#development-back").addEventListener("click", goBack);
   choose.addEventListener("click", chooseClub);
   sectionBack.addEventListener("click", goBack);
   entryHelp.addEventListener("click", () => loadSection("help"));

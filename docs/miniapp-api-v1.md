@@ -17,11 +17,18 @@ CSS, JavaScript и Telegram WebApp SDK. Бот и HTTP-адаптер вызыв
   для истории покупок. Формы: `lineup`, `training`, `market`, `academy`, `scout`,
   `staff`, `free-agents`, `staff-market`, `stadium`, `finances`, `friendly`,
   `friendly-dates`, `friendly-opponents`, `settings`, `country`, `rename`,
-  `live-controls`, `history`, `report`, `training-report`, `player-history`,
+  `live-controls`, `history`, `report`, `match-player`, `training-history`,
+  `training-report`, `player-history`,
   `seasons`, `standings`, `stars`.
-- Для истории и архива `page` начинается с 1, для рынка, финансов и Stars с 0.
+- Для истории матчей и архива `page` начинается с 1, для истории тренировок,
+  рынка, финансов и Stars с 0.
   `id` выбирает объект отчёта или сезона. Поиск соперников использует
   `day=YYYY-MM-DD` и `q`. Тренировка принимает UTC-день в `day`.
+- `match-player` принимает `id` матча и UUID игрока в `q`. Доступ привязан
+  к матчу своего клуба. Карточка показывает данные на дату матча и сохранённый
+  прогресс своего игрока. `training-history` возвращает применённые планы
+  в текущем периоде владения. В истории матчей `report_available: false`
+  позволяет показать сохранённый счёт, когда подробный отчёт нельзя прочитать.
 - Чтение обновляет расчётную форму и энергию через общий механизм. Оно не считается
   явным действием и не продлевает владение. Рынок кандидатов получает существующие
   предложения. Данные соперника не содержат его развития. Управление матчем

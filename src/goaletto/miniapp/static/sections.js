@@ -127,8 +127,6 @@ function overviewRows(key, d, locale) {
         .map((item) => [`${item.home_name} — ${item.away_name}`, item.day]);
     case "standings":
       return (d.table ?? []).map((item, index) => [`${index + 1}. ${item.name ?? item.club_name}`, item.points]);
-    case "history":
-      return (d.entries ?? []).map((item) => [`${item.home_name} — ${item.away_name}`, `${item.home_goals}:${item.away_goals}`]);
     case "seasons":
       return (d.entries ?? []).map((item) => [`${l.season} ${item.number}`, d.tier ?? item.tier]);
     case "settings":

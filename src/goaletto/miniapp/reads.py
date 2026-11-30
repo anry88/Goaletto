@@ -29,6 +29,27 @@ from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import PaySupportRequest, StarOrder, StarPayment, TrainingPlan
 from goaletto.miniapp.auth import read_actor
 from goaletto.miniapp.commands import JSON_VALUE
+from goaletto.miniapp.squad import match_portrait
+from goaletto.presentation.person_names import person_name
+
+TRAINING_HISTORY_PAGE_SIZE = 10
+PUBLIC_MATCH_PLAYER = (
+    "person_id",
+    "name",
+    "country_code",
+    "age",
+    "position",
+    "started",
+    "appeared",
+    "minutes",
+    "goals",
+    "assists",
+    "saves",
+    "yellows",
+    "sent_off",
+    "injured",
+    "player_of_match",
+)
 
 
 def _take(row: object | None, *names: str) -> dict[str, Any] | None:
@@ -166,6 +187,29 @@ async def load_form(
                 value = _document(await club_country.screen(session, actor, record=False))
             case "rename":
                 value = _document(await club_rename.screen(session, actor))
+            case "training-history":
+                owner, club = await owned_club(session, actor)
+                plans = (
+                    await session.scalars(
+                        select(TrainingPlan)
+                        .where(
+                            TrainingPlan.club_id == club.id,
+                            TrainingPlan.ownership_id == owner.id,
+                            TrainingPlan.status == "applied",
+                        )
+                        .order_by(TrainingPlan.week_start.desc(), TrainingPlan.id)
+                        .offset(page * TRAINING_HISTORY_PAGE_SIZE)
+                        .limit(TRAINING_HISTORY_PAGE_SIZE + 1)
+                    )
+                ).all()
+                value = {
+                    "page": page,
+                    "has_next": len(plans) > TRAINING_HISTORY_PAGE_SIZE,
+                    "entries": [
+                        _take(plan, "id", "focus", "intensity", "week_start")
+                        for plan in plans[:TRAINING_HISTORY_PAGE_SIZE]
+                    ],
+                }
             case "training-report" if object_id is not None:
                 owner, club = await owned_club(session, actor)
                 plan = await session.get(TrainingPlan, object_id)
@@ -176,7 +220,11 @@ async def load_form(
                     or plan.ownership_id != owner.id
                 ):
                     raise PermissionDenied("Training report unavailable")
-                value = _document(await training_reports.report_details(session, plan))
+                value = {
+                    **_document(await training_reports.report_details(session, plan)),
+                    "due_at": plan.due_at,
+                    "applied_at": plan.applied_at,
+                }
             case "stars":
                 orders = (
                     await session.scalars(
@@ -226,7 +274,12 @@ async def load_form(
             case "history":
                 value = _document(
                     await history.get_club_results(
-                        session, actor, page or 1, season_id=object_id, record=False
+                        session,
+                        actor,
+                        page or 1,
+                        season_id=object_id,
+                        record=False,
+                        allow_unavailable_reports=True,
                     )
                 )
             case "report" if object_id is not None:
@@ -239,11 +292,44 @@ async def load_form(
                     value[f"{side}_lineup"] = [
                         _document(player)
                         if club_id == report.owned_club_id
-                        else _take(
-                            player, "person_id", "name", "position", "minutes", "country_code"
-                        )
+                        else _take(player, *PUBLIC_MATCH_PLAYER)
                         for player in playing
+                        if club_id == report.owned_club_id
+                        or player.started
+                        or player.appeared
+                        or player.energy_bps is not None
                     ]
+            case "match-player" if object_id is not None:
+                person_id = UUID(query)
+                report = await history.get_match_report(session, actor, object_id, record=False)
+                for club_id, team_name, members in (
+                    (report.home_club_id, report.home_name, report.home_lineup),
+                    (report.away_club_id, report.away_name, report.away_lineup),
+                ):
+                    own = club_id == report.owned_club_id
+                    player = next(
+                        (
+                            p
+                            for p in members
+                            if p.person_id == person_id
+                            and (own or p.started or p.appeared or p.energy_bps is not None)
+                        ),
+                        None,
+                    )
+                    if player is not None:
+                        value = {
+                            "player": (
+                                _document(player) if own else _take(player, *PUBLIC_MATCH_PLAYER)
+                            ),
+                            "name": person_name(player),
+                            "club": team_name,
+                            "date": report.scheduled_start_at,
+                            "is_own": own,
+                            "portrait_png": await match_portrait(session, club_id, player),
+                        }
+                        break
+                else:
+                    raise PermissionDenied("Player is not available for this match")
             case "player-history" if object_id is not None:
                 value = _document(
                     await history.get_player_matches(
