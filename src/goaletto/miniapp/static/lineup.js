@@ -154,16 +154,13 @@ function changeLineup(update) {
 }
 
 function lineupSelect(label, values, current, action) {
-  const field = developmentElement("label", label, "lineup-field");
   const select = document.createElement("select");
-  select.setAttribute("aria-label", label);
   const options = new Map(values);
   for (const [value, name] of options) select.append(new Option(name, value));
   if (current != null && !options.has(current)) select.append(new Option(current, current, false, true));
   select.value = current ?? "";
   select.addEventListener("change", () => action(select.value));
-  field.append(select);
-  return field;
+  return pickerField(label, select, "lineup-field");
 }
 
 function lineupCondition(player, role) {

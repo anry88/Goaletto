@@ -432,18 +432,6 @@ h1 {
   font-weight: 650;
 }
 
-.lineup-field select {
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0.5rem;
-  border: 1px solid var(--moss);
-  border-radius: 0.35rem;
-  color: var(--ink);
-  background: var(--light);
-  font: inherit;
-}
-
 .lineup-pitch {
   display: grid;
   gap: 0.6rem;
@@ -593,13 +581,16 @@ h1 {
 
 .training-field {
   display: grid;
+  min-width: 0;
   gap: 0.25rem;
   margin-block: 0.55rem;
+  overflow-wrap: anywhere;
   font-weight: 650;
 }
 
-.training-field select,
-.training-field input {
+.training-field input,
+.picker-trigger,
+.picker-search {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -610,6 +601,131 @@ h1 {
   color: var(--ink);
   background: var(--light);
   font: inherit;
+}
+
+.picker-trigger {
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: .5rem .75rem;
+  text-align: start;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.picker-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-trigger::after {
+  content: "";
+  flex: 0 0 .42rem;
+  height: .42rem;
+  margin: 0 .12rem .17rem 0;
+  border: solid var(--burgundy);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.picker-trigger:disabled {
+  opacity: .65;
+  cursor: default;
+}
+
+.picker-trigger[aria-expanded="true"] {
+  border-color: var(--burgundy);
+}
+
+.choice-picker {
+  position: fixed;
+  box-sizing: border-box;
+  inset: auto;
+  margin: 0;
+  padding: .55rem;
+  overflow: hidden;
+  border: 1px solid var(--moss);
+  border-radius: .65rem;
+  color: var(--ink);
+  background: var(--light);
+}
+
+.choice-picker[open] {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+}
+
+.choice-picker[data-placement="above"] { transform: translateY(-100%); }
+.choice-picker[data-placement="center"] { transform: translateY(-50%); }
+
+.choice-picker::backdrop {
+  background: rgb(56 54 52 / 16%);
+}
+
+.picker-search {
+  flex-shrink: 0;
+}
+
+.picker-options {
+  position: relative;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--turf) var(--light);
+}
+
+.picker-option {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: .45rem .65rem;
+  border: 0;
+  border-radius: .35rem;
+  color: var(--ink);
+  background: transparent;
+  font: inherit;
+  font-size: .9375rem;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.picker-option[aria-selected="true"] {
+  color: var(--burgundy);
+  background: var(--ivory);
+  font-weight: 700;
+}
+
+.picker-option:disabled {
+  color: var(--moss);
+  cursor: default;
+}
+
+.picker-trigger:focus-visible,
+.picker-search:focus-visible {
+  outline: 2px solid var(--burgundy);
+  outline-offset: 2px;
+}
+
+.picker-option:focus-visible {
+  outline: 2px solid var(--burgundy);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .picker-option:hover:not(:disabled, [aria-selected="true"]) {
+    background: var(--paper);
+  }
+}
+
+.picker-empty {
+  margin: .45rem .65rem;
+  color: var(--moss);
 }
 
 #training-content .offer,
@@ -736,6 +852,11 @@ h1 {
 
 .market-filter button {
   grid-column: 1 / -1;
+}
+
+.settings-preferences {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
 }
 
 #market-content > .offer {

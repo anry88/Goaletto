@@ -76,6 +76,7 @@ function trainingDateState(item) {
 }
 
 function trainingField(label, input) {
+  if (input instanceof HTMLSelectElement) return pickerField(label, input, "training-field");
   const field = developmentElement("label", label, "training-field");
   input.setAttribute("aria-label", label);
   field.append(input);
@@ -93,14 +94,15 @@ function trainingClock(data) {
   const details = developmentElement("details", null, "training-clock");
   details.append(developmentElement("summary", l.trainingTime),
     developmentElement("p", l.timeHint, "player-meta"));
-  const clock = document.createElement("input");
-  clock.type = "time";
-  clock.required = true;
-  const minute = data.preferred_kickoff_minute;
-  clock.value = minute == null ? new Intl.DateTimeFormat("en-GB", {
-    timeZone: data.zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).format(new Date(data.selection_due_at))
-    : [Math.floor(minute / 60), minute % 60].map((v) => String(v).padStart(2, "0")).join(":");
+  let minute = data.preferred_kickoff_minute;
+  if (minute == null) {
+    const localTime = new Intl.DateTimeFormat("en-GB", {
+      timeZone: data.zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).format(new Date(data.selection_due_at));
+    const [hours, minutes] = localTime.split(":").map(Number);
+    minute = hours * 60 + minutes;
+  }
+  const clock = halfHourOptions(minute);
   const zone = document.createElement("input");
   zone.type = "text";
   zone.value = data.zone;
@@ -109,9 +111,11 @@ function trainingClock(data) {
   const notice = developmentElement("p", "", "player-meta");
   notice.setAttribute("role", "status");
   details.append(trainingField(l.time, clock), trainingField(l.timeZone, zone), asLink(l.saveTime, () => {
-    if (!clock.reportValidity() || !zone.reportValidity()) return;
-    const [hour, minutes] = clock.value.split(":").map(Number);
-    trainingCommand(data, "settings.kickoff", {zone: zone.value.trim(), minute: hour * 60 + minutes},
+    if (!zone.reportValidity()) return;
+    const params = {};
+    if (zone.value.trim() !== data.zone) params.zone = zone.value.trim();
+    if (Number(clock.value) !== minute) params.minute = Number(clock.value);
+    if (Object.keys(params).length) trainingCommand(data, "settings.kickoff", params,
       "", () => { notice.textContent = l.timeRejected; });
   }), notice);
   return details;

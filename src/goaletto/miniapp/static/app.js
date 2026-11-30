@@ -244,6 +244,10 @@ function setRoute(view, arg, params = {}) {
 }
 
 function goBack() {
+  if (pickerDialog.open) {
+    closePicker();
+    return;
+  }
   if (busy) return;
   if (liveCommandConfirm.open) {
     liveCommandConfirm.close();

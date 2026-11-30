@@ -2,6 +2,7 @@ const settingsViews = ["settings", "country", "rename", "stars"];
 const settingsWords = {
   ru: {
     local:"Местное время", kickoff:"Предпочитаемое начало матчей", save:"Сохранить",
+    pickTime:"Выбрать время", findZone:"Найти часовой пояс", noZones:"Часовой пояс не найден",
     timezoneHint:"Укажи часовой пояс, например Europe/Belgrade.",
     delivery:"Бот сейчас не может доставлять напоминания.",
     countryHint:"Выбор страны окончательный и применяется к будущим выпускам академии.",
@@ -31,6 +32,7 @@ const settingsWords = {
   },
   en: {
     local:"Local time", kickoff:"Preferred kickoff", save:"Save",
+    pickTime:"Choose a time", findZone:"Find a time zone", noZones:"No matching time zone",
     timezoneHint:"Enter a time zone such as Europe/Belgrade.",
     delivery:"The bot cannot deliver reminders right now.",
     countryHint:"The choice is permanent and applies to future academy intakes.",
@@ -77,30 +79,24 @@ async function saveSetting(data, kind, params, done, rejectText) {
 
 function preferenceEditor(data) {
   const l = settingsWords[locale], nav = navMessages[locale];
-  const form = developmentElement("form", null, "market-filter");
-  const zone = document.createElement("input");
-  zone.type = "text";
-  zone.maxLength = 64;
-  zone.required = true;
+  const form = developmentElement("form", null, "market-filter settings-preferences");
+  const zone = document.createElement("select");
+  zone.dataset.pickerSearch = l.findZone;
+  zone.dataset.pickerEmpty = l.noZones;
+  const zones = new Set(data.zones);
+  zones.add(data.timezone_name);
+  for (const value of zones) zone.append(new Option(value));
   zone.value = data.timezone_name;
-  zone.setAttribute("list", "kickoff-zones");
-  zone.autocapitalize = "none";
-  const zones = document.createElement("datalist");
-  zones.id = "kickoff-zones";
-  for (const value of data.zones) zones.append(new Option(value));
-  const time = document.createElement("input");
-  time.type = "time";
   const minute = data.preferred_kickoff_minute;
-  if (minute != null) time.value = `${String(Math.floor(minute / 60)).padStart(2,"0")}:${String(minute % 60).padStart(2,"0")}`;
+  const time = halfHourOptions(minute, l.pickTime);
   const save = developmentElement("button", l.save, "action");
   save.type = "submit";
-  form.append(trainingField(nav.timeZone, zone), zones, trainingField(l.kickoff, time), save);
+  form.append(trainingField(nav.timeZone, zone), trainingField(l.kickoff, time), save);
   form.onsubmit = (event) => {
     event.preventDefault();
-    const parts = time.value.split(":").map(Number);
     const params = {};
-    if (zone.value.trim() !== data.timezone_name) params.zone = zone.value.trim();
-    if (time.value && parts[0] * 60 + parts[1] !== minute) params.minute = parts[0] * 60 + parts[1];
+    if (zone.value !== data.timezone_name) params.zone = zone.value;
+    if (time.value !== "" && Number(time.value) !== minute) params.minute = Number(time.value);
     if (Object.keys(params).length) saveSetting(data, "settings.kickoff", params,
       () => loadSettings({view:"settings"}, managementWords[locale].saved), l.timezoneHint);
   };
