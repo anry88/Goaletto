@@ -167,3 +167,56 @@ h1 {
 .notice p {
   margin-block: 0.65rem 0;
 }
+
+.action,
+.offer {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.35rem;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.action {
+  color: var(--light);
+  background: var(--moss);
+}
+
+.notice .action {
+  margin-top: 1rem;
+}
+
+.selection h1 {
+  font-size: clamp(2rem, 7vw, 3rem);
+}
+
+.offers {
+  display: grid;
+  gap: 0.5rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.offer {
+  width: 100%;
+  text-align: left;
+  color: var(--moss);
+  background: var(--light);
+  overflow-wrap: anywhere;
+}
+
+.action:focus-visible,
+.offer:focus-visible {
+  outline: 2px solid var(--burgundy);
+  outline-offset: 2px;
+}
+
+.selection-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}

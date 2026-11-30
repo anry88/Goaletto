@@ -41,7 +41,18 @@
       <section class="notice" aria-labelledby="notice-title">
         <h1 id="notice-title">Мой клуб</h1>
         <p id="status" role="status">Подключаемся к Telegram…</p>
+        <button id="choose" class="action" type="button" hidden>Выбрать клуб</button>
         <noscript>Включите JavaScript и откройте Goaletto через тестового бота.</noscript>
+      </section>
+      <section class="selection" aria-labelledby="selection-title" hidden>
+        <h1 id="selection-title"></h1>
+        <p id="selection-note" role="status"></p>
+        <ul id="offers" class="offers"></ul>
+        <div class="selection-controls">
+          <button id="back" class="text-button" type="button" hidden></button>
+          <button id="next" class="text-button" type="button" hidden></button>
+          <button id="confirm" class="action" type="button" hidden></button>
+        </div>
       </section>
     </main>
   </body>

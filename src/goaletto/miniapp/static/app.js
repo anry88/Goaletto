@@ -4,6 +4,14 @@ const clubPanel = document.querySelector(".club");
 const notice = document.querySelector(".notice");
 const statusLine = document.querySelector("#status");
 const refresh = document.querySelector("#refresh");
+const choose = document.querySelector("#choose");
+const selection = document.querySelector(".selection");
+const selectionTitle = document.querySelector("#selection-title");
+const selectionNote = document.querySelector("#selection-note");
+const offers = document.querySelector("#offers");
+const back = document.querySelector("#back");
+const next = document.querySelector("#next");
+const confirm = document.querySelector("#confirm");
 
 const languages = {
   ru: {
@@ -14,7 +22,15 @@ const languages = {
     expired: "Закройте приложение и откройте его снова из Telegram.",
     denied: "Этот аккаунт не входит в закрытый тест.",
     unavailable: "Не удалось загрузить клуб. Попробуйте обновить страницу.",
-    noClub: "У этого аккаунта пока нет клуба в тестовом мире.",
+    noClub: "Выберите свободный клуб пятой лиги.",
+    choose: "Выбрать клуб",
+    startBudget: "Стартовый бюджет",
+    back: "Назад",
+    next: "Далее",
+    confirm: "Получить клуб",
+    noOffers: "Сейчас нет доступных клубов. Обновите список позже.",
+    blocked: (date) => `Новый клуб можно получить с ${date}.`,
+    taken: "Клуб уже недоступен. Обновите список и выберите другой.",
     tier: (number) => `Лига · уровень ${number}`,
     budget: "Баланс",
     supporters: "Болельщики",
@@ -28,7 +44,15 @@ const languages = {
     expired: "Close the app and reopen it from Telegram.",
     denied: "This account does not have access to the closed test.",
     unavailable: "Couldn't load your club. Try refreshing.",
-    noClub: "This account has no club in the test world yet.",
+    noClub: "Choose an available tier 5 club.",
+    choose: "Choose a club",
+    startBudget: "Starting budget",
+    back: "Back",
+    next: "Next",
+    confirm: "Claim club",
+    noOffers: "There are no available clubs right now. Refresh the list later.",
+    blocked: (date) => `You can claim a club from ${date}.`,
+    taken: "This club is unavailable. Refresh the list and choose another.",
     tier: (number) => `League · tier ${number}`,
     budget: "Balance",
     supporters: "Supporters",
@@ -38,6 +62,8 @@ const languages = {
 
 let locale = navigator.language.startsWith("ru") ? "ru" : "en";
 let busy = false;
+let page = 1;
+let selected = null;
 
 function setLocale(language) {
   locale = language;
@@ -48,11 +74,17 @@ function setLocale(language) {
   document.querySelector("#supporters-label").textContent = words.supporters;
   document.querySelector("#capacity-label").textContent = words.capacity;
   refresh.textContent = words.refresh;
+  choose.textContent = words.choose;
+  back.textContent = words.back;
+  next.textContent = words.next;
+  confirm.textContent = words.confirm;
 }
 
 function showNotice(key) {
   clubPanel.hidden = true;
+  selection.hidden = true;
   notice.hidden = false;
+  choose.hidden = key !== "noClub" && key !== "taken";
   statusLine.textContent = languages[locale][key];
 }
 
@@ -65,19 +97,25 @@ function showClub(club) {
   document.querySelector("#capacity").textContent = numbers.format(club.stadium_capacity);
   document.querySelector("#vip").hidden = !club.vip;
   notice.hidden = true;
+  selection.hidden = true;
+  selected = null;
   clubPanel.hidden = false;
 }
 
-async function loadHome() {
+async function request(path, render, payload) {
   if (!launch || busy) return;
   busy = true;
-  refresh.disabled = true;
-  if (clubPanel.hidden) showNotice("loading");
+  const buttons = [refresh, choose, back, next, confirm, ...offers.querySelectorAll("button")];
+  buttons.forEach((button) => { button.disabled = true; });
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), payload ? 20000 : 8000);
   try {
-    const response = await fetch("/api/v1/home", {
-      headers: { Authorization: `Telegram ${launch}` },
+    const headers = { Authorization: `Telegram ${launch}` };
+    if (payload) headers["Content-Type"] = "application/json";
+    const response = await fetch(path, {
+      method: payload ? "POST" : "GET",
+      headers,
+      body: payload ? JSON.stringify(payload) : undefined,
       credentials: "omit",
       mode: "same-origin",
       cache: "no-store",
@@ -88,18 +126,80 @@ async function loadHome() {
       showNotice(response.status === 401 ? "expired" : "denied");
       return;
     }
+    if (response.status === 409) {
+      selected = null;
+      showNotice("taken");
+      return;
+    }
     if (!response.ok) throw new Error("Club unavailable");
-    const data = await response.json();
-    setLocale(data.locale);
-    if (data.club) showClub(data.club);
-    else showNotice("noClub");
+    render(await response.json());
   } catch {
-    showNotice("unavailable");
+    if (selected && payload && !selection.hidden) {
+      selectionNote.textContent = languages[locale].unavailable;
+    } else {
+      showNotice("unavailable");
+    }
   } finally {
     clearTimeout(timeout);
-    refresh.disabled = false;
+    buttons.forEach((button) => { button.disabled = false; });
     busy = false;
   }
+}
+
+function renderHome(data) {
+  setLocale(data.locale);
+  if (data.club) showClub(data.club);
+  else showNotice("noClub");
+}
+
+function loadHome() {
+  if (!busy && clubPanel.hidden && selection.hidden) showNotice("loading");
+  return request("/api/v1/home", renderHome);
+}
+
+function showSelection() {
+  clubPanel.hidden = true;
+  notice.hidden = true;
+  selection.hidden = false;
+}
+
+function showConfirm(club) {
+  selected = { club_id: club.id, operation_id: crypto.randomUUID() };
+  selectionTitle.textContent = club.name;
+  const balance = new Intl.NumberFormat(locale).format(BigInt(club.budget));
+  selectionNote.textContent = `${languages[locale].startBudget} · ${balance}`;
+  offers.replaceChildren();
+  back.hidden = false;
+  next.hidden = true;
+  confirm.hidden = false;
+  confirm.focus();
+}
+
+function loadOffers(number) {
+  return request(`/api/v1/clubs?page=${number}`, (data) => {
+    showSelection();
+    page = number;
+    selected = null;
+    const words = languages[locale];
+    selectionTitle.textContent = words.choose;
+    selectionNote.textContent = data.blocked_until
+      ? words.blocked(new Date(data.blocked_until).toLocaleString(locale))
+      : data.offers.length ? words.tier(5) : words.noOffers;
+    offers.replaceChildren();
+    for (const club of data.offers) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "offer";
+      button.textContent = club.name;
+      button.addEventListener("click", () => showConfirm(club));
+      item.append(button);
+      offers.append(item);
+    }
+    back.hidden = page === 1;
+    next.hidden = !data.has_next;
+    confirm.hidden = true;
+  });
 }
 
 setLocale(locale);
@@ -107,9 +207,18 @@ if (launch) {
   telegram.ready();
   telegram.expand();
   refresh.hidden = false;
-  refresh.addEventListener("click", loadHome);
+  refresh.addEventListener("click", () => {
+    if (selection.hidden) loadHome();
+    else loadOffers(page);
+  });
+  choose.addEventListener("click", () => loadOffers(1));
+  back.addEventListener("click", () => loadOffers(selected ? page : page - 1));
+  next.addEventListener("click", () => loadOffers(page + 1));
+  confirm.addEventListener("click", () => {
+    if (selected) request("/api/v1/clubs/claim", renderHome, selected);
+  });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") loadHome();
+    if (document.visibilityState === "visible" && selection.hidden) loadHome();
   });
   loadHome();
 } else {
