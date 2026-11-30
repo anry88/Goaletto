@@ -12,11 +12,13 @@ from sqlalchemy.exc import DBAPIError
 from goaletto.application.onboarding import ClubUnavailable, begin_game, claim_club
 from goaletto.application.world import initialize_world
 from goaletto.application.world_capacity import RESERVE_JOB, available_clubs
+from goaletto.domain.kickoff import BOT_KICKOFF_MINUTES, BOT_KICKOFF_POLICY
 from goaletto.infrastructure.jobs import process_one_job
 from goaletto.infrastructure.models import (
     Club,
     Fixture,
     Job,
+    KickoffDecisionReceipt,
     League,
     LeagueSet,
     Match,
@@ -67,7 +69,7 @@ async def drain(sessions, season_id, *, at=AT, limit=1500):
 
 async def test_stock_replays_real_bot_matches_before_admission_and_keeps_common_calendar(sessions):
     # Claims unlock after the same-day bot games have finished.
-    at = AT + timedelta(hours=1)
+    at = AT + timedelta(hours=8)
     world, actor, owner = await seed(sessions)
     season_id = await prepare_one(sessions, at=at)
     async with sessions.begin() as session:
@@ -96,6 +98,31 @@ async def test_stock_replays_real_bot_matches_before_admission_and_keeps_common_
         assert admission.ready_at == at
         assert await available_clubs(session) == 19
         assert await session.scalar(select(func.count()).select_from(LeagueSet)) == 2
+        slots = dict(
+            (
+                await session.execute(
+                    select(Club.id, Club.bot_kickoff_minute)
+                    .join(League)
+                    .where(League.league_set_id == admission.league_set_id)
+                )
+            ).all()
+        )
+        assert len(slots) == 50 and set(slots.values()) == set(BOT_KICKOFF_MINUTES)
+        league_fixtures = (
+            await session.scalars(
+                select(Fixture).where(
+                    Fixture.season_id == season_id, Fixture.competition == "league"
+                )
+            )
+        ).all()
+        for fixture in league_fixtures:
+            home_slot = slots[fixture.home_club_id]
+            away_slot = slots[fixture.away_club_id]
+            expected = 30 * ((home_slot + away_slot + 30) // 60)
+            decision = await session.get(KickoffDecisionReceipt, fixture.id)
+            assert decision.policy_version == BOT_KICKOFF_POLICY
+            assert decision.kickoff == fixture.scheduled_start_at
+            assert decision.kickoff.hour * 60 + decision.kickoff.minute == expected
         assert (
             await session.scalar(
                 select(func.count())
@@ -151,6 +178,7 @@ async def test_stock_replays_real_bot_matches_before_admission_and_keeps_common_
         # UUID ordering places it beyond the first page.
         signed = await claim_club(session, replace(post.actor, operation_id=uuid4()), hidden)
         assert signed.club_id == hidden
+        assert (await session.get(Club, hidden)).bot_kickoff_minute == slots[hidden]
         # Replaying an admitted set is forbidden, even with an explicit caller.
         with pytest.raises(ValueError, match="unopened admission"):
             await process_one_job(session, at=at, replay_season_id=season_id)

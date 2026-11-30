@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from goaletto.application.calendar_planning import plan_horizon, recover_unannounced_plan
 from goaletto.application.finances import cycle_finances
@@ -227,25 +227,24 @@ async def test_daily_training_uses_free_date_and_does_not_apply_weekly_growth(se
 
 
 async def test_exact_horizon_boundary_missed_window_and_announced_recovery_guard(sessions):
-    result, _, _ = await setup(sessions)
+    result, _, club = await setup(sessions)
     boundary = FIRST - timedelta(days=2)
     async with sessions.begin() as session:
-        # League round three sits exactly at planning_at + 10 days and stays
-        # unfixed; cup plans inside the window still materialize normally.
-        cup0 = await session.scalar(
-            select(func.count()).select_from(Fixture).where(Fixture.competition == "cup")
+        # The manager's 18:00 UTC match sits exactly at the planning boundary.
+        plan_id = await session.scalar(
+            select(FixturePlan.id).where(
+                FixturePlan.competition == "league",
+                FixturePlan.round_number == 3,
+                or_(FixturePlan.home_club_id == club, FixturePlan.away_club_id == club),
+            )
         )
-        made1 = await plan_horizon(session, result.season_id, boundary)
-        cup1 = await session.scalar(
-            select(func.count()).select_from(Fixture).where(Fixture.competition == "cup")
-        )
-        assert made1 == cup1 - cup0
-        made2 = await plan_horizon(session, result.season_id, boundary + timedelta(seconds=1))
-        cup2 = await session.scalar(
-            select(func.count()).select_from(Fixture).where(Fixture.competition == "cup")
-        )
-        assert made2 - (cup2 - cup1) == 25
-        missed_at = FIRST + timedelta(days=12)
+        assert plan_id is not None
+        await plan_horizon(session, result.season_id, boundary)
+        assert await session.get(Fixture, plan_id) is None
+        await plan_horizon(session, result.season_id, boundary + timedelta(seconds=1))
+        fixture = await session.get(Fixture, plan_id)
+        assert fixture is not None and fixture.scheduled_start_at == boundary + timedelta(days=10)
+        missed_at = FIRST + timedelta(days=12, hours=5)
         await plan_horizon(session, result.season_id, missed_at)
         missed = list(
             (

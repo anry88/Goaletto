@@ -1,12 +1,13 @@
 """Prepare or atomically initialize a world. Does not start matches or claim clubs."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid5
 
-from sqlalchemy import insert, select, text
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from goaletto.application.finance_seed import opening_rows
@@ -18,10 +19,18 @@ from goaletto.domain.calendar import (
     next_season_kickoff,
 )
 from goaletto.domain.game_cycle import CYCLE_CALENDAR, midnight, season_end, season_epoch
+from goaletto.domain.kickoff import BASELINE_MINUTE, BOT_KICKOFF_MINUTES
 from goaletto.domain.nationalities import nationality
 from goaletto.domain.starter_squads import LEGACY_STARTER_POLICY
 from goaletto.domain.training import POLICY_VERSION, PROGRESS_KEYS, SKILLS, initial_caps
-from goaletto.domain.world import SKILL_NAMES, WORLD_POLICY, WorldOptions, WorldPlan, build_world
+from goaletto.domain.world import (
+    SKILL_NAMES,
+    WORLD_POLICY,
+    WorldOptions,
+    WorldPlan,
+    build_world,
+    stable_seed,
+)
 from goaletto.infrastructure.locks import APPEARANCE_ALLOCATION_LOCK
 from goaletto.infrastructure.models import (
     Base,
@@ -33,6 +42,7 @@ from goaletto.infrastructure.models import (
     LeagueSet,
     LedgerEntry,
     LineupSlot,
+    OwnershipPeriod,
     Person,
     PersonSeasonEvent,
     Player,
@@ -163,7 +173,12 @@ async def initialize_world(
             season_epoch(options.first_kickoff)
         ):
             raise ValueError("Historical bot replay must start before the season")
-    if simulation_start >= options.first_kickoff - timedelta(minutes=5, seconds=1):
+    earliest_bot_kickoff = options.first_kickoff.replace(
+        hour=BOT_KICKOFF_MINUTES[0] // 60, minute=0, second=0, microsecond=0
+    )
+    if simulation_start >= min(options.first_kickoff, earliest_bot_kickoff) - timedelta(
+        minutes=5, seconds=1
+    ):
         raise ValueError("Choose a future kickoff with the preparation window still open")
     plan_id = build_world(options).league_set_id
     if await session.get(LeagueSet, plan_id) is not None:
@@ -187,14 +202,35 @@ async def initialize_world(
         ],
     )
     clubs = [club for league in plan.leagues for club in league.clubs]
-    await write(
-        Club,
-        [
+    has_manager = (
+        select(OwnershipPeriod.club_id)
+        .where(
+            OwnershipPeriod.club_id == Club.id,
+            OwnershipPeriod.ended_at.is_(None),
+            OwnershipPeriod.expires_at > initialized_at,
+        )
+        .exists()
+    )
+    bot_minute = func.coalesce(Club.bot_kickoff_minute, BASELINE_MINUTE)
+    existing_slots = await session.execute(
+        select(bot_minute, func.count()).where(~has_manager).group_by(bot_minute)
+    )
+    slot_counts = Counter({minute: count for minute, count in existing_slots.all()})
+    slots = sorted(
+        BOT_KICKOFF_MINUTES,
+        key=lambda minute: stable_seed(options.seed, f"bot-kickoff:{options.key}:{minute}"),
+    )
+    club_rows = []
+    for club in clubs:
+        minute = min(slots, key=slot_counts.__getitem__)
+        slot_counts[minute] += 1
+        club_rows.append(
             {
                 "id": club.id,
                 "league_id": club.league_id,
                 "name": club.name,
                 "owner_telegram_id": None,
+                "bot_kickoff_minute": minute,
                 "budget": options.initial_budget,
                 "kit_primary": club.kit_primary,
                 "kit_secondary": club.kit_secondary,
@@ -202,9 +238,8 @@ async def initialize_world(
                 "stadium_capacity": 5000,
                 "supporters": 2500,
             }
-            for club in clubs
-        ],
-    )
+        )
+    await write(Club, club_rows)
     await write(
         Season,
         [

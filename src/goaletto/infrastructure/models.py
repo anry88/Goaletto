@@ -61,6 +61,7 @@ class Club(Base):
     )
     # Compatibility projection; ownership_periods is the authoritative history.
     owner_telegram_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    bot_kickoff_minute: Mapped[int | None] = mapped_column(SmallInteger)
     budget: Mapped[int] = mapped_column(BigInteger, default=0)
     bankrupt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     kit_primary: Mapped[str] = mapped_column(String(7), server_default="#743D42")
@@ -76,6 +77,10 @@ class Club(Base):
         CheckConstraint("kit_version > 0", name="ck_club_kit_version"),
         CheckConstraint("stadium_capacity >= 0 AND supporters >= 0", name="ck_club_crowd"),
         CheckConstraint("academy_level BETWEEN 1 AND 5", name="ck_club_academy_level"),
+        CheckConstraint(
+            "bot_kickoff_minute BETWEEN 720 AND 1320 AND mod(bot_kickoff_minute, 30) = 0",
+            name="ck_club_bot_kickoff",
+        ),
         CheckConstraint(
             "(country_code IS NULL AND country_selected_at IS NULL "
             "AND country_ownership_id IS NULL) OR (country_code IS NOT NULL "

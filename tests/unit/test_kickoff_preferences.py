@@ -4,17 +4,38 @@ from itertools import product
 import pytest
 
 from goaletto.domain.kickoff import (
-    KickoffPreference as Pref,
-)
-from goaletto.domain.kickoff import (
+    BOT_KICKOFF_POLICY,
+    KICKOFF_POLICY,
     choose_kickoff,
     local_datetime,
     parse_local_time,
     preference_utc,
     search_zones,
 )
+from goaletto.domain.kickoff import (
+    KickoffPreference as Pref,
+)
 
 DAY = date(2026, 10, 17)
+
+
+def test_bot_start_averages_slots_with_legacy_fallback_and_human_precedence():
+    for minutes, expected in [
+        ((720, 1320), (17, 0)),
+        ((720, 750), (12, 30)),
+        ((None, 1320), (20, 0)),
+    ]:
+        decision = choose_kickoff(DAY, None, None, seed=2, bot_minutes=minutes)
+        assert decision.kickoff == datetime(2026, 10, 17, *expected, tzinfo=UTC)
+        assert decision.policy_version == BOT_KICKOFF_POLICY
+        assert decision == choose_kickoff(DAY, None, None, seed=2, bot_minutes=minutes[::-1])
+    legacy = choose_kickoff(DAY, None, None, seed=2)
+    assert legacy.policy_version == KICKOFF_POLICY and legacy.kickoff.hour == 18
+    human = Pref("Asia/Kathmandu", 15 * 60 + 20)
+    for owners in ((human, None), (None, human)):
+        assert choose_kickoff(DAY, *owners, seed=2, bot_minutes=(720, 1320)) == choose_kickoff(
+            DAY, *owners, seed=2
+        )
 
 
 @pytest.mark.parametrize(

@@ -5,7 +5,9 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 KICKOFF_POLICY = "kickoff-preference-v1"
+BOT_KICKOFF_POLICY = "kickoff-bot-preferences-v1"
 BASELINE_MINUTE = 18 * 60
+BOT_KICKOFF_MINUTES = tuple(range(12 * 60, 22 * 60 + 1, 30))
 
 
 def validate_zone(name: str) -> ZoneInfo:
@@ -85,10 +87,21 @@ class KickoffDecision:
 
 
 def choose_kickoff(
-    day: date, home: KickoffPreference | None, away: KickoffPreference | None, *, seed: int
+    day: date,
+    home: KickoffPreference | None,
+    away: KickoffPreference | None,
+    *,
+    seed: int,
+    bot_minutes: tuple[int | None, int | None] = (None, None),
 ) -> KickoffDecision:
     if type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("Seed must fit nonnegative BIGINT")
+    policy = KICKOFF_POLICY
+    if home is None and away is None and bot_minutes != (None, None):
+        home_minute, away_minute = bot_minutes
+        home = KickoffPreference("UTC", BASELINE_MINUTE if home_minute is None else home_minute)
+        away = KickoffPreference("UTC", BASELINE_MINUTE if away_minute is None else away_minute)
+        policy = BOT_KICKOFF_POLICY
     if home is None and away is None:
         return KickoffDecision(
             datetime.combine(day, time(*divmod(BASELINE_MINUTE, 60)), UTC), KICKOFF_POLICY, None
@@ -110,9 +123,7 @@ def choose_kickoff(
         middle2 += 1440
     # Exactly 15 minutes rounds forward on the UTC clock, including midnight.
     minute = ((middle2 + 30) // 60 * 30) % 1440
-    return KickoffDecision(
-        datetime.combine(day, time(*divmod(minute, 60)), UTC), KICKOFF_POLICY, tie
-    )
+    return KickoffDecision(datetime.combine(day, time(*divmod(minute, 60)), UTC), policy, tie)
 
 
 def local_datetime(value: datetime, zone: str) -> str:

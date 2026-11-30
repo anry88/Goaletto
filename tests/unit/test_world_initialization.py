@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import Insert
 
 from goaletto.application.world import initialize_world
+from goaletto.domain.kickoff import BASELINE_MINUTE, BOT_KICKOFF_MINUTES
 from goaletto.domain.starter_squads import LEGACY_STARTER_POLICY
 from goaletto.domain.world import WORLD_POLICY, WorldOptions, build_world
 from goaletto.infrastructure.models import Club, WorldSeedReceipt
@@ -28,6 +29,11 @@ class EmptyValues:
         return []
 
 
+class SlotCounts:
+    def all(self) -> list[tuple[int, int]]:
+        return [(BASELINE_MINUTE, 50)]
+
+
 class SQLRecorder:
     def __init__(self, receipt: WorldSeedReceipt | None = None) -> None:
         self.receipt = receipt
@@ -39,6 +45,8 @@ class SQLRecorder:
     async def execute(self, statement, parameters=None):
         if isinstance(statement, Insert):
             self.writes.append(statement)
+        elif getattr(statement, "is_select", False):
+            return SlotCounts()
 
     async def get(self, model, key):
         if model is Club:
@@ -122,6 +130,7 @@ async def test_seed_batch_reserves_unique_people_and_keeps_all_jobs_held(monkeyp
     assert session.writes[-1].table.name == "world_seed_receipts"
     people = []
     job_statuses = []
+    bot_slots = []
     for statement in session.writes:
         compiled = statement.compile(dialect=postgresql.dialect())
         assert len(compiled.params) < 32767  # asyncpg bind parameter limit.
@@ -137,8 +146,17 @@ async def test_seed_batch_reserves_unique_people_and_keeps_all_jobs_held(monkeyp
                 for key, value in compiled.params.items()
                 if key.startswith("status_m") or key == "status"
             )
+        if statement.table.name == "clubs":
+            bot_slots.extend(
+                value
+                for key, value in compiled.params.items()
+                if key.startswith("bot_kickoff_minute_m")
+            )
         assert statement.table.name not in {"managers", "staff", "matches", "outbox_messages"}
     assert len(people) == len(set(people)) == 1000
+    assert len(bot_slots) == 50
+    assert set(bot_slots) == set(BOT_KICKOFF_MINUTES) - {BASELINE_MINUTE}
+    assert {bot_slots.count(minute) for minute in set(bot_slots)} == {2, 3}
     assert len(job_statuses) == 53 and set(job_statuses) == {"held"}
 
 

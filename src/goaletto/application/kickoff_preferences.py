@@ -16,6 +16,7 @@ from goaletto.domain.kickoff import (
     validate_zone,
 )
 from goaletto.infrastructure.models import (
+    Club,
     KickoffDecisionReceipt,
     KickoffPreferenceReceipt,
     Manager,
@@ -79,7 +80,7 @@ async def fixture_kickoff_decision(
 ) -> KickoffDecision:
     """Persist the scheduling decision once; used by the AND-121 horizon materializer.
 
-    Bots contribute no clock, an owner without a preference uses 18:00 UTC.
+    Two bots use their saved slots, with 18:00 UTC for an unassigned bot.
     Caller invokes only for fixtures entering the announcement horizon.
     Existing materialized fixtures continue to use their stored timestamp.
     """
@@ -145,4 +146,13 @@ async def preview_fixture_kickoff(
             if manager is not None
             else None
         )
-    return choose_kickoff(day, *preferences, seed=seed)
+    bot_minutes: tuple[int | None, int | None] = (None, None)
+    if preferences == [None, None]:
+        club_slots = await session.execute(
+            select(Club.id, Club.bot_kickoff_minute).where(
+                Club.id.in_((home_club_id, away_club_id))
+            )
+        )
+        slots = {club_id: minute for club_id, minute in club_slots.all()}
+        bot_minutes = (slots.get(home_club_id), slots.get(away_club_id))
+    return choose_kickoff(day, *preferences, seed=seed, bot_minutes=bot_minutes)

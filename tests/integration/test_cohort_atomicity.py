@@ -232,7 +232,16 @@ async def test_persisted_multi_set_grouping_and_membership(
     monkeypatch.setattr(runtime, "load_ready_season", ready)
     monkeypatch.setattr(allocation, "load_ready_season", ready)
     async with sessions.begin() as session:
+        kickoff_slots = (
+            await session.execute(select(Club.id, Club.bot_kickoff_minute).order_by(Club.id))
+        ).all()
+        assert len(kickoff_slots) == count * 50 and all(
+            slot is not None for _, slot in kickoff_slots
+        )
         await runtime.rollover_season(session, ids[0], at)
+        assert (
+            await session.execute(select(Club.id, Club.bot_kickoff_minute).order_by(Club.id))
+        ).all() == kickoff_slots
         tournaments = (await session.scalars(select(ChampionsTournament))).all()
         for tier in range(1, 6):
             assert sorted(t.participant_count for t in tournaments if t.tier == tier) == group_sizes
