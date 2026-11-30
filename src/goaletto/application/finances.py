@@ -499,7 +499,12 @@ class FinanceScreen:
 
 
 async def load_finances(
-    session: AsyncSession, actor: Actor, page: int = 0, ownership_id: UUID | None = None
+    session: AsyncSession,
+    actor: Actor,
+    page: int = 0,
+    ownership_id: UUID | None = None,
+    *,
+    record: bool = True,
 ) -> FinanceScreen:
     ownership, club = await owned_club(session, actor)
     if ownership_id is not None and ownership_id != ownership.id:
@@ -558,9 +563,10 @@ async def load_finances(
         .order_by(FinanceCycle.week_start.desc())
         .limit(1)
     )
-    await user_effect(
-        session, actor, "finances_opened", Surface.CLUB, ownership=ownership, club_id=club.id
-    )
+    if record:
+        await user_effect(
+            session, actor, "finances_opened", Surface.CLUB, ownership=ownership, club_id=club.id
+        )
     return FinanceScreen(
         club.name,
         ownership.id,

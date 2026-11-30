@@ -185,3 +185,46 @@ async def test_test_bot_webhook_accepts_telegram_and_handles_private_messages(
                 assert markup is None
                 assert "доступа" in arguments["text"]
     bot.session.close.assert_awaited_once()
+
+
+async def test_command_requires_signed_identity_and_same_origin(monkeypatch):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    now = datetime.now(UTC)
+    database = club_database(now)
+    call = AsyncMock(return_value={"locale": "en"})
+    monkeypatch.setattr(web, "execute_command", call)
+    app = web.create_app(
+        database, token=TOKEN, allowed_ids=frozenset({TESTER}), public_origin="https://app.test"
+    )
+    payload = {
+        "operation_id": str(uuid4()),
+        "ownership_id": str(uuid4()),
+        "kind": "settings.language",
+        "params": {"desired": "en"},
+    }
+    path = "/api/v1/commands"
+    authorization = signed_launch(signed_at=now)
+    async with TestClient(TestServer(app)) as client:
+        response = await client.post(path, json=payload)
+        assert response.status == 401
+        response = await client.post(
+            path,
+            json=payload,
+            headers={"Authorization": authorization, "Origin": "https://other.test"},
+        )
+        assert response.status == 403
+        call.assert_not_called()
+        response = await client.post(
+            path,
+            json=payload,
+            headers={"Authorization": authorization, "Origin": "https://app.test"},
+        )
+        assert response.status == 200
+        assert await response.json() == {
+            "operation_id": payload["operation_id"],
+            "kind": "settings.language",
+            "result": {"locale": "en"},
+        }
+        assert call.await_args.args[1] == TESTER

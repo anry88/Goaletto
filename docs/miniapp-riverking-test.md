@@ -49,6 +49,8 @@ python -m goaletto.miniapp \
 
 ## Контракт Mini App
 
+Общие игровые чтения и команды описаны в [API v1](miniapp-api-v1.md).
+
 - HTML, CSS, JavaScript и `GET /api/v1/home` используют один origin.
   Клиент передаёт `Authorization: Telegram <initData>` из Telegram SDK.
 - Запуск проверяется сервером по токену бота и `auth_date` с максимальным

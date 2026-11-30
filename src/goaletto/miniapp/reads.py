@@ -1,0 +1,285 @@
+"""Manager-facing documents for the command forms, excluding hidden game state."""
+
+from dataclasses import fields
+from datetime import UTC, date, datetime, time
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+
+from goaletto.application import (
+    academy,
+    candidates,
+    club_country,
+    club_rename,
+    finances,
+    friendly,
+    history,
+    lineup,
+    live_commands,
+    market,
+    notification_preferences,
+    scouting,
+    stadium,
+    training,
+    training_reports,
+)
+from goaletto.application.game_actions import PermissionDenied, owned_club
+from goaletto.infrastructure.database import Database
+from goaletto.infrastructure.models import PaySupportRequest, StarOrder, StarPayment, TrainingPlan
+from goaletto.miniapp.auth import read_actor
+from goaletto.miniapp.commands import JSON_VALUE
+
+
+def _take(row: object | None, *names: str) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {name: getattr(row, name) for name in names}
+
+
+def _document(row: Any, *omitted: str) -> dict[str, Any]:
+    return {f.name: getattr(row, f.name) for f in fields(row) if f.name not in omitted}
+
+
+async def load_form(
+    database: Database,
+    telegram_id: int,
+    now: datetime,
+    resource: str,
+    *,
+    page: int = 0,
+    day: date | None = None,
+    query: str = "",
+    object_id: UUID | None = None,
+) -> dict[str, Any]:
+    async with database.transaction() as session:
+        actor = await read_actor(session, telegram_id, now)
+        match resource:
+            case "lineup":
+                value = _document(await lineup.load_lineup(session, actor))
+            case "training":
+                requested = datetime.combine(day, time.min, tzinfo=UTC) if day else None
+                training_screen = await training.load_training(
+                    session, actor, record=False, day=requested
+                )
+                value = _document(training_screen, "plan", "last_result")
+                for name in ("plan", "last_result"):
+                    value[name] = _take(
+                        getattr(training_screen, name),
+                        "id",
+                        "status",
+                        "focus",
+                        "intensity",
+                        "due_at",
+                    )
+            case "market":
+                market_screen = await market.load_market(session, actor, page, record=False)
+                value = _document(market_screen, "items", "sell_candidates")
+                value["items"] = [
+                    {
+                        "auction": _take(
+                            item.auction, "id", "person_id", "status", "ends_at", "initial_price"
+                        ),
+                        "player": _take(item.person, "id", "name", "age", "country_code"),
+                        "seller": item.seller_name,
+                        "highest": _take(item.highest, "amount"),
+                    }
+                    for item in market_screen.items
+                ]
+                value["sell_candidates"] = [
+                    _take(person, "id", "name", "age")
+                    for _, person in market_screen.sell_candidates
+                ]
+            case "academy":
+                academy_screen = await academy.load_academy(session, actor, record=False)
+                value = _document(academy_screen, "candidates")
+                value["candidates"] = [
+                    _document(item, "caps") for item in academy_screen.candidates
+                ]
+            case "scout":
+                scout_screen = await scouting.load_scout(session, actor, record=False)
+                value = _document(scout_screen, "scout", "missions", "findings")
+                value["scout"] = _take(scout_screen.scout, "id", "name")
+                value["missions"] = [
+                    _take(item, "id", "status", "position", "due_at")
+                    for item in scout_screen.missions
+                ]
+                value["findings"] = [
+                    {
+                        "person": _take(item.person, "id", "name", "age", "country_code"),
+                        "position": item.player.position,
+                        "terms": _take(item.offer, "fee", "cycle_rate", "signed_at", "declined_at"),
+                    }
+                    for item in scout_screen.findings
+                ]
+            case "staff" | "free-agents" | "staff-market":
+                staff_screen = (
+                    await candidates.load_club_staff(session, actor, record=False)
+                    if resource == "staff"
+                    else await candidates.load_candidates(
+                        session,
+                        actor,
+                        "player" if resource == "free-agents" else "staff",
+                        record=False,
+                        refresh_supply=False,
+                    )
+                )
+                value = _document(staff_screen, "items")
+                value["items"] = [
+                    {
+                        "person": _take(item.person, "id", "name", "age", "country_code"),
+                        "offer": _take(item.offer, "kind", "profile", "fee", "weekly_rate"),
+                        **_document(item, "person", "offer"),
+                    }
+                    for item in staff_screen.items
+                ]
+            case "stadium":
+                stadium_screen = await stadium.load_stadium(session, actor, record=False)
+                value = _document(stadium_screen, "expansion")
+                value["expansion"] = _take(
+                    stadium_screen.expansion, "id", "status", "to_capacity", "due_at", "cost"
+                )
+            case "finances":
+                finances_screen = await finances.load_finances(session, actor, page, record=False)
+                value = _document(finances_screen, "entries", "last_cycle", "sponsorship")
+                value["entries"] = [
+                    _take(item, "kind", "cash_delta", "balance_after", "occurred_at")
+                    for item in finances_screen.entries
+                ]
+            case "friendly":
+                value = _document(await friendly.load_friendly_screen(session, actor, record=False))
+            case "friendly-dates":
+                value = {"days": await friendly.challenge_days(session, actor)}
+            case "friendly-opponents":
+                if day is None or len(query) > 80:
+                    raise ValueError("Opponent search requires a date and a short query")
+                value = {
+                    "opponents": await friendly.challenge_opponents(session, actor, day, query)
+                }
+            case "settings":
+                value = _document(
+                    await notification_preferences.get_settings(session, actor),
+                    "manager_id",
+                    "telegram_id",
+                )
+            case "country":
+                value = _document(await club_country.screen(session, actor, record=False))
+            case "rename":
+                value = _document(await club_rename.screen(session, actor))
+            case "training-report" if object_id is not None:
+                owner, club = await owned_club(session, actor)
+                plan = await session.get(TrainingPlan, object_id)
+                if (
+                    plan is None
+                    or plan.status not in {"applied", "cancelled"}
+                    or plan.club_id != club.id
+                    or plan.ownership_id != owner.id
+                ):
+                    raise PermissionDenied("Training report unavailable")
+                value = _document(await training_reports.report_details(session, plan))
+            case "stars":
+                orders = (
+                    await session.scalars(
+                        select(StarOrder)
+                        .where(StarOrder.payer_id == telegram_id)
+                        .order_by(StarOrder.created_at.desc(), StarOrder.id)
+                        .offset(page * 10)
+                        .limit(11)
+                    )
+                ).all()
+                payments = (
+                    await session.scalars(
+                        select(StarPayment)
+                        .where(StarPayment.payer_id == telegram_id)
+                        .order_by(StarPayment.received_at.desc(), StarPayment.id)
+                        .offset(page * 10)
+                        .limit(11)
+                    )
+                ).all()
+                support = (
+                    await session.scalars(
+                        select(PaySupportRequest).where(
+                            PaySupportRequest.payer_id == telegram_id,
+                            PaySupportRequest.payment_id.in_([payment.id for payment in payments]),
+                        )
+                    )
+                ).all()
+                by_payment = {row.payment_id: row for row in support}
+                value = {
+                    "page": page,
+                    "has_next": len(orders) > 10 or len(payments) > 10,
+                    "orders": [
+                        _take(row, "id", "product", "amount", "status", "expires_at")
+                        for row in orders[:10]
+                    ],
+                    "payments": [
+                        {
+                            **(
+                                _take(row, "id", "product", "amount", "received_at", "refunded_at")
+                                or {}
+                            ),
+                            "support": _take(by_payment.get(row.id), "id", "status"),
+                        }
+                        for row in payments[:10]
+                    ],
+                }
+            case "history":
+                value = _document(
+                    await history.get_club_results(
+                        session, actor, page or 1, season_id=object_id, record=False
+                    )
+                )
+            case "report" if object_id is not None:
+                report = await history.get_match_report(session, actor, object_id, record=False)
+                value = _document(
+                    report, "home_lineup", "away_lineup", "state_hash", "neutral_venue"
+                )
+                for side, club_id in (("home", report.home_club_id), ("away", report.away_club_id)):
+                    playing = getattr(report, f"{side}_lineup")
+                    value[f"{side}_lineup"] = [
+                        _document(player)
+                        if club_id == report.owned_club_id
+                        else _take(
+                            player, "person_id", "name", "position", "minutes", "country_code"
+                        )
+                        for player in playing
+                    ]
+            case "player-history" if object_id is not None:
+                value = _document(
+                    await history.get_player_matches(
+                        session, actor, object_id, page or 1, record=False
+                    )
+                )
+            case "seasons":
+                value = _document(
+                    await history.get_club_seasons_page(session, actor, page or 1, record=False)
+                )
+            case "standings" if object_id is not None:
+                value = _document(
+                    await history.get_season_archive(session, actor, object_id, record=False)
+                )
+            case "live-controls":
+                live_controls_screen = await live_commands.load_live_screen(
+                    session, actor, record=False
+                )
+                value = _document(
+                    live_controls_screen,
+                    "state",
+                    "projected",
+                    "commentary",
+                    "vip_clubs",
+                    "next_fixture",
+                )
+                if live_controls_screen.state is not None:
+                    team = (
+                        live_controls_screen.state.home
+                        if live_controls_screen.side.value == "home"
+                        else live_controls_screen.state.away
+                    )
+                    value["players"] = [
+                        _take(player, "id", "name", "position") for player in team.snapshot.players
+                    ]
+            case _:
+                raise LookupError("Unknown resource")
+    serialized: dict[str, Any] = JSON_VALUE.dump_python(value, mode="json")
+    return serialized

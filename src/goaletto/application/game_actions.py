@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid5
 
 from sqlalchemy import select, text, update
@@ -35,6 +36,7 @@ class Actor:
     operation_id: UUID
     at: datetime
     update_id: int | None = None
+    source: Literal["telegram", "miniapp"] = "telegram"
 
     def __post_init__(self) -> None:
         require_utc(self.at)
@@ -43,6 +45,9 @@ class Actor:
             or not isinstance(self.operation_id, UUID)
             or self.analytics_id is not None
             and not isinstance(self.analytics_id, UUID)
+            or self.source not in {"telegram", "miniapp"}
+            or self.source == "miniapp"
+            and self.update_id is not None
             or type(self.telegram_id) is not int
             or not 0 < self.telegram_id < 2**63
             or self.update_id is not None

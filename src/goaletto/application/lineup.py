@@ -137,12 +137,6 @@ def _raw_payload(lineup_input: LineupInput) -> dict[str, object]:
     }
 
 
-def _update_number(actor: Actor) -> int:
-    if actor.update_id is None:
-        raise ValueError("A real Telegram update_id is required to save a lineup")
-    return actor.update_id
-
-
 async def _locked_fixture(session: AsyncSession, club_id: UUID, at: datetime) -> Fixture | None:
     result = await session.scalar(
         select(Fixture)
@@ -222,7 +216,7 @@ async def _latest_captain(session: AsyncSession, club_id: UUID) -> UUID | None:
         .where(AcceptedCommand.status == "applied")
         .order_by(
             AcceptedCommand.accepted_at.desc(),
-            AcceptedCommand.telegram_update_id.desc(),
+            AcceptedCommand.telegram_update_id.desc().nulls_last(),
             AcceptedCommand.id,
         )
         .limit(1)
@@ -419,7 +413,8 @@ async def save_lineup(
         raise ValueError("Lineup save needs a caller-owned transaction")
     if type(lineup_input.expected_version) is not int or lineup_input.expected_version < 1:
         raise LineupInvalid("stale", "Editor revision is required")
-    update_id = _update_number(actor)
+    if actor.source == "telegram" and actor.update_id is None:
+        raise ValueError("A real Telegram update_id is required to save a lineup")
     await allocation_lock(session)
     ownership, club = await owned_club(session, actor)
     lineup = await session.scalar(
@@ -526,7 +521,8 @@ async def save_lineup(
     command = AcceptedCommand(
         id=uuid5(actor.operation_id, "lineup:v1"),
         operation_key=key,
-        telegram_update_id=update_id,
+        telegram_update_id=actor.update_id,
+        source=actor.source,
         effect_number=0,
         manager_id=actor.manager_id,
         ownership_id=ownership.id,

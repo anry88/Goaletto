@@ -366,7 +366,12 @@ def _merge_grouped_events(
 
 
 async def get_club_results(
-    session: AsyncSession, actor: Actor, page: int, *, season_id: UUID | None = None
+    session: AsyncSession,
+    actor: Actor,
+    page: int,
+    *,
+    season_id: UUID | None = None,
+    record: bool = True,
 ) -> ClubResultsPage:
     _validate_page(page)
     if season_id is not None and not isinstance(season_id, UUID):
@@ -454,9 +459,10 @@ async def get_club_results(
                 penalties,
             )
         )
-    await user_effect(
-        session, actor, "club_opened", Surface.CLUB, ownership=ownership, club_id=club.id
-    )
+    if record:
+        await user_effect(
+            session, actor, "club_opened", Surface.CLUB, ownership=ownership, club_id=club.id
+        )
     return ClubResultsPage(club.id, club.name, tuple(entries), page, total_pages, total)
 
 
@@ -503,7 +509,9 @@ async def stored_events_batch(
     return _merge_grouped_events(ticks_by_match, stages_by_match, unique_ids)
 
 
-async def get_match_report(session: AsyncSession, actor: Actor, fixture_id: UUID) -> MatchReport:
+async def get_match_report(
+    session: AsyncSession, actor: Actor, fixture_id: UUID, *, record: bool = True
+) -> MatchReport:
     if not isinstance(fixture_id, UUID):
         raise ValueError("Invalid fixture identity")
     if not session.in_transaction():
@@ -717,15 +725,16 @@ async def get_match_report(session: AsyncSession, actor: Actor, fixture_id: UUID
 
     total_units = terminal.home.stats.possession_units + terminal.away.stats.possession_units
     share = round(terminal.home.stats.possession_units * 100 / total_units) if total_units else 50
-    await user_effect(
-        session,
-        actor,
-        "match_report_opened",
-        Surface.REPORT,
-        ownership=ownership,
-        club_id=club.id,
-        fixture_id=fixture.id,
-    )
+    if record:
+        await user_effect(
+            session,
+            actor,
+            "match_report_opened",
+            Surface.REPORT,
+            ownership=ownership,
+            club_id=club.id,
+            fixture_id=fixture.id,
+        )
     penalties = aggregate = None
     neutral_venue = None
     if fixture.neutral:
@@ -816,7 +825,7 @@ def _player_side_for_club(
 
 
 async def get_player_matches(
-    session: AsyncSession, actor: Actor, person_id: UUID, page: int
+    session: AsyncSession, actor: Actor, person_id: UUID, page: int, *, record: bool = True
 ) -> PlayerHistoryPage:
     if not isinstance(person_id, UUID):
         raise ValueError("Invalid player identity")
@@ -843,9 +852,10 @@ async def get_player_matches(
             raise ValueError("Invalid history page")
         person_row = await session.get(Person, person_id)
         fallback_name = person_row.name if person_row is not None else "Игрок"
-        await user_effect(
-            session, actor, "lineup_opened", Surface.SQUAD, ownership=ownership, club_id=club.id
-        )
+        if record:
+            await user_effect(
+                session, actor, "lineup_opened", Surface.SQUAD, ownership=ownership, club_id=club.id
+            )
         return PlayerHistoryPage(
             person_id,
             fallback_name,
@@ -931,9 +941,10 @@ async def get_player_matches(
     if person_name == "":
         person_row = await session.get(Person, person_id)
         person_name = person_row.name if person_row is not None else "Игрок"
-    await user_effect(
-        session, actor, "lineup_opened", Surface.SQUAD, ownership=ownership, club_id=club.id
-    )
+    if record:
+        await user_effect(
+            session, actor, "lineup_opened", Surface.SQUAD, ownership=ownership, club_id=club.id
+        )
     country = await session.scalar(select(Person.country_code).where(Person.id == person_id))
     return PlayerHistoryPage(
         person_id, person_name, tuple(entries), page, total_pages, total, country_code=country
@@ -985,7 +996,7 @@ async def get_club_seasons(session: AsyncSession, actor: Actor) -> tuple[SeasonS
 
 
 async def get_club_seasons_page(
-    session: AsyncSession, actor: Actor, page: int
+    session: AsyncSession, actor: Actor, page: int, *, record: bool = True
 ) -> SeasonHistoryPage:
     """Bounded season list for Telegram; the legacy all-seasons API stays compatible."""
     _validate_page(page)
@@ -1012,13 +1023,16 @@ async def get_club_seasons_page(
         )
     ).all()
     entries = tuple(SeasonSummary(row[0], row[1], row[2]) for row in rows)
-    await user_effect(
-        session, actor, "club_opened", Surface.CLUB, ownership=ownership, club_id=club.id
-    )
+    if record:
+        await user_effect(
+            session, actor, "club_opened", Surface.CLUB, ownership=ownership, club_id=club.id
+        )
     return SeasonHistoryPage(entries, page, pages, total)
 
 
-async def get_season_archive(session: AsyncSession, actor: Actor, season_id: UUID) -> SeasonArchive:
+async def get_season_archive(
+    session: AsyncSession, actor: Actor, season_id: UUID, *, record: bool = True
+) -> SeasonArchive:
     if not isinstance(season_id, UUID):
         raise ValueError("Invalid season identity")
     if not session.in_transaction():
@@ -1060,9 +1074,10 @@ async def get_season_archive(session: AsyncSession, actor: Actor, season_id: UUI
     own = next((row for row in rows if row.club_id == club.id), None)
     if position is None or own is None:
         raise ValueError("Season table is missing the owned club")
-    await user_effect(
-        session, actor, "club_opened", Surface.CLUB, ownership=ownership, club_id=club.id
-    )
+    if record:
+        await user_effect(
+            session, actor, "club_opened", Surface.CLUB, ownership=ownership, club_id=club.id
+        )
     from goaletto.application.cosmetics import vip_clubs
 
     return SeasonArchive(

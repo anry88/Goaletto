@@ -2,24 +2,38 @@
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from collections import deque
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime
 from pathlib import Path
+from time import monotonic
 from typing import Literal, TypedDict
 from uuid import UUID, uuid4
 
 from aiogram.utils.web_app import WebAppUser
 from aiohttp import web
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from goaletto.application.club_view import ClubCard, get_owned_club
-from goaletto.application.game_actions import Actor, PermissionDenied
+from goaletto.application.game_actions import Actor, PermissionDenied, owned_club
+from goaletto.application.lineup import LineupLocked, LineupStale
+from goaletto.application.live_commands import CommandUnavailable
 from goaletto.application.onboarding import ClubUnavailable
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import Manager
-from goaletto.miniapp.auth import telegram_user
+from goaletto.miniapp.auth import read_actor, telegram_user
 from goaletto.miniapp.calendar import load_calendar, load_next_match
+from goaletto.miniapp.commands import (
+    COMMANDS,
+    CommandConflict,
+    CommandRequest,
+    StaleOwnership,
+    execute_command,
+)
 from goaletto.miniapp.entry import list_offers, select_club
+from goaletto.miniapp.reads import load_form
 from goaletto.miniapp.squad import load_player, load_squad
 
 STATIC = Path(__file__).with_name("static")
@@ -77,9 +91,13 @@ def club_summary(card: ClubCard) -> ClubSummary:
     }
 
 
-def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -> web.Application:
+def create_app(
+    database: Database, *, token: str, allowed_ids: frozenset[int], public_origin: str | None = None
+) -> web.Application:
     if not token or not allowed_ids:
         raise ValueError("Mini App requires a test bot token and a nonempty tester allowlist")
+
+    rate_windows: dict[tuple[int, str], deque[float]] = {}
 
     def authenticate(request: web.Request, now: datetime) -> WebAppUser | web.Response:
         headers = request.headers.getall("Authorization", [])
@@ -88,6 +106,19 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
             return error("invalid_launch", 401)
         if user.id not in allowed_ids:
             return error("access_denied", 403)
+        method = "write" if request.method == "POST" else "read"
+        limit = 20 if method == "write" else 120
+        burst = rate_windows.setdefault((user.id, method), deque())
+        observed = monotonic()
+        while burst and burst[0] <= observed - 60:
+            burst.popleft()
+        if len(burst) >= limit:
+            return web.json_response(
+                {"error": "rate_limited"},
+                status=429,
+                headers={**RESPONSE_HEADERS, "Retry-After": "60"},
+            )
+        burst.append(observed)
         return user
 
     def error(code: str, status: int) -> web.Response:
@@ -220,6 +251,128 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
             return error("unavailable", 503)
         return web.json_response(data, headers=RESPONSE_HEADERS)
 
+    @web.middleware
+    async def api_origin(
+        request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
+    ) -> web.StreamResponse:
+        if request.path.startswith("/api/v1/") and request.method == "POST":
+            supplied = request.headers.getall("Origin", [])
+            expected = public_origin or f"{request.scheme}://{request.host}"
+            if supplied and supplied != [expected]:
+                return error("origin_denied", 403)
+        return await handler(request)
+
+    async def contract(request: web.Request) -> web.Response:
+        user = authenticate(request, datetime.now(UTC))
+        if isinstance(user, web.Response):
+            return user
+        return web.json_response(
+            {
+                "api_version": 1,
+                "command": CommandRequest.model_json_schema(),
+                "commands": {
+                    name: {
+                        "scope": "account" if spec.account else "ownership",
+                        "params": spec.model.model_json_schema(),
+                    }
+                    for name, spec in COMMANDS.items()
+                },
+            },
+            headers=RESPONSE_HEADERS,
+        )
+
+    async def ownership(request: web.Request) -> web.Response:
+        now = datetime.now(UTC)
+        user = authenticate(request, now)
+        if isinstance(user, web.Response):
+            return user
+        try:
+            async with asyncio.timeout(5), database.transaction() as session:
+                actor = await read_actor(session, user.id, now)
+                owned, club = await owned_club(session, actor)
+        except PermissionDenied:
+            return error("ownership_unavailable", 404)
+        except (OSError, SQLAlchemyError, TimeoutError):
+            return error("unavailable", 503)
+        return web.json_response(
+            {"api_version": 1, "ownership_id": str(owned.id), "club_id": str(club.id)},
+            headers=RESPONSE_HEADERS,
+        )
+
+    async def command(request: web.Request) -> web.Response:
+        user = authenticate(request, datetime.now(UTC))
+        if isinstance(user, web.Response):
+            return user
+        if request.content_type != "application/json":
+            return error("invalid_command", 415)
+        raw = await request.read()
+        if len(raw) > 16_384:
+            return error("command_too_large", 413)
+        try:
+            intent = CommandRequest.model_validate_json(raw)
+        except (TypeError, ValueError):
+            return error("invalid_command", 400)
+        if intent.kind not in COMMANDS:
+            return error("unknown_command", 400)
+        try:
+            async with asyncio.timeout(15):
+                result = await execute_command(database, user.id, intent)
+        except ValidationError:
+            return error("invalid_command", 400)
+        except StaleOwnership:
+            return error("stale_ownership", 409)
+        except CommandConflict:
+            return error("operation_conflict", 409)
+        except LineupStale:
+            return error("stale_version", 409)
+        except (LineupLocked, CommandUnavailable):
+            return error("deadline_or_window", 409)
+        except (PermissionDenied, PermissionError):
+            return error("command_denied", 403)
+        except ValueError:
+            return error("command_unavailable", 409)
+        except (OSError, SQLAlchemyError, TimeoutError) as exc:
+            logger.warning("Mini App command unavailable (%s)", type(exc).__name__)
+            return error("unavailable", 503)
+        return web.json_response(
+            {"operation_id": str(intent.operation_id), "kind": intent.kind, "result": result},
+            headers=RESPONSE_HEADERS,
+        )
+
+    async def form(request: web.Request) -> web.Response:
+        now = datetime.now(UTC)
+        user = authenticate(request, now)
+        if isinstance(user, web.Response):
+            return user
+        try:
+            raw_page = request.query.get("page", "0")
+            if len(raw_page) > 4 or not raw_page.isascii() or not raw_page.isdecimal():
+                return error("invalid_query", 400)
+            day_arg = request.query.get("day")
+            day = date.fromisoformat(day_arg) if day_arg else None
+            object_arg = request.query.get("id")
+            object_id = UUID(object_arg) if object_arg else None
+        except ValueError:
+            return error("invalid_query", 400)
+        try:
+            async with asyncio.timeout(8):
+                result = await load_form(
+                    database,
+                    user.id,
+                    now,
+                    request.match_info["resource"],
+                    page=int(raw_page),
+                    day=day,
+                    query=request.query.get("q", ""),
+                    object_id=object_id,
+                )
+        except (LookupError, PermissionDenied, ValueError):
+            return error("resource_unavailable", 404)
+        except (OSError, SQLAlchemyError, TimeoutError) as exc:
+            logger.warning("Mini App form unavailable (%s)", type(exc).__name__)
+            return error("unavailable", 503)
+        return web.json_response(result, headers=RESPONSE_HEADERS)
+
     async def assets(request: web.Request) -> web.Response:
         path = request.path
         filename, content_type = {
@@ -234,7 +387,7 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
             headers=RESPONSE_HEADERS,
         )
 
-    app = web.Application(client_max_size=128 * 1024)
+    app = web.Application(client_max_size=128 * 1024, middlewares=[api_origin])
     app.router.add_get("/", assets)
     app.router.add_get("/app.js", assets)
     app.router.add_get("/app.css", assets)
@@ -244,5 +397,9 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
     app.router.add_get("/api/v1/match/next", next_match, allow_head=False)
     app.router.add_get("/api/v1/squad", roster, allow_head=False)
     app.router.add_get("/api/v1/squad/{person_id}", roster, allow_head=False)
+    app.router.add_get("/api/v1/contract", contract, allow_head=False)
+    app.router.add_get("/api/v1/ownership", ownership, allow_head=False)
+    app.router.add_post("/api/v1/commands", command)
+    app.router.add_get("/api/v1/game/{resource}", form, allow_head=False)
     app.router.add_post("/api/v1/clubs/claim", club_claim)
     return app

@@ -263,6 +263,18 @@ class Manager(Base):
     bot_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class MiniAppCommandReceipt(Base):
+    __tablename__ = "miniapp_command_receipts"
+
+    operation_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    manager_id: Mapped[UUID] = mapped_column(ForeignKey("managers.id"))
+    ownership_id: Mapped[UUID | None] = mapped_column(ForeignKey("ownership_periods.id"))
+    kind: Mapped[str] = mapped_column(String(48))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class KickoffPreferenceReceipt(Base):
     __tablename__ = "kickoff_preference_receipts"
     __table_args__ = (
@@ -1130,6 +1142,11 @@ class AcceptedCommand(Base):
             name="fk_command_owner_club",
         ),
         CheckConstraint("effect_number >= 0", name="ck_command_effect"),
+        CheckConstraint(
+            "(source = 'telegram' AND telegram_update_id IS NOT NULL) OR "
+            "(source = 'miniapp' AND telegram_update_id IS NULL)",
+            name="ck_command_source",
+        ),
         CheckConstraint("payload_version > 0", name="ck_command_payload_version"),
         CheckConstraint("status IN ('accepted','applied','cancelled')", name="ck_command_status"),
         CheckConstraint(
@@ -1154,7 +1171,8 @@ class AcceptedCommand(Base):
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     operation_key: Mapped[str] = mapped_column(String(200), unique=True)
-    telegram_update_id: Mapped[int] = mapped_column(BigInteger)
+    telegram_update_id: Mapped[int | None] = mapped_column(BigInteger)
+    source: Mapped[str] = mapped_column(String(16), server_default="telegram")
     effect_number: Mapped[int] = mapped_column(SmallInteger)
     manager_id: Mapped[UUID] = mapped_column(ForeignKey("managers.id"))
     ownership_id: Mapped[UUID] = mapped_column(ForeignKey("ownership_periods.id"))

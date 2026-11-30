@@ -294,7 +294,7 @@ async def accept_live_command(
     payload: dict[str, str],
     clock: Callable[[], datetime] | None = None,
 ) -> CommandReceipt:
-    if actor.update_id is None:
+    if actor.source == "telegram" and actor.update_id is None:
         raise ValueError("A real Telegram update_id is required")
     if type(target) is not int or not 1 <= target <= 40 or type(halftime) is not bool:
         raise ValueError("Invalid command window")
@@ -322,14 +322,10 @@ async def accept_live_command(
     if ownership.expires_at <= checked_at:
         raise PermissionDenied("Ownership expired")
     key = f"live:v1:{actor.operation_id}"
-    previous = await session.scalar(
-        select(AcceptedCommand).where(
-            or_(
-                AcceptedCommand.operation_key == key,
-                AcceptedCommand.telegram_update_id == actor.update_id,
-            )
-        )
-    )
+    identity = AcceptedCommand.operation_key == key
+    if actor.update_id is not None:
+        identity = or_(identity, AcceptedCommand.telegram_update_id == actor.update_id)
+    previous = await session.scalar(select(AcceptedCommand).where(identity))
     if previous is not None:
         if (
             previous.manager_id != actor.manager_id
@@ -379,6 +375,7 @@ async def accept_live_command(
         id=uuid5(actor.operation_id, "live:v1"),
         operation_key=key,
         telegram_update_id=actor.update_id,
+        source=actor.source,
         effect_number=0,
         manager_id=actor.manager_id,
         ownership_id=ownership.id,

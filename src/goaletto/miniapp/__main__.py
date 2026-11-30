@@ -59,9 +59,8 @@ def main() -> None:
 
     database = Database(settings)
     allowed_ids = settings.allowed_telegram_ids | {admin}
-    app = create_app(database, token=token, allowed_ids=allowed_ids)
-    if args.public_url:
-        public_url = args.public_url.rstrip("/")
+    public_url = args.public_url.rstrip("/") if args.public_url else None
+    if public_url:
         origin = urlsplit(public_url)
         if (
             origin.scheme != "https"
@@ -75,6 +74,8 @@ def main() -> None:
         secret = environ.get("GOALETTO_MINIAPP_WEBHOOK_SECRET", "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", secret):
             parser.error("Set GOALETTO_MINIAPP_WEBHOOK_SECRET to a strong Telegram webhook secret")
+    app = create_app(database, token=token, allowed_ids=allowed_ids, public_origin=public_url)
+    if public_url:
         logging.basicConfig(level=logging.INFO)
         register_chat(
             app, bot=Bot(token), public_url=public_url + "/", secret=secret, allowed_ids=allowed_ids
