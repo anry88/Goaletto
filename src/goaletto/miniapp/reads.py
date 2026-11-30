@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from goaletto.application import (
-    academy,
     candidates,
     club_country,
     club_rename,
@@ -20,7 +19,6 @@ from goaletto.application import (
     market,
     notification_preferences,
     scouting,
-    stadium,
     training,
     training_reports,
 )
@@ -28,8 +26,6 @@ from goaletto.application.game_actions import PermissionDenied, owned_club
 from goaletto.application.training_staff import staff_roster
 from goaletto.domain.finances import (
     SCOUT_SEARCH_DAYS,
-    STADIUM_CAPACITIES,
-    STADIUM_PRICES,
     scout_mission_fee,
 )
 from goaletto.domain.lineup import (
@@ -40,7 +36,6 @@ from goaletto.domain.lineup import (
     MID_POSITIONS,
 )
 from goaletto.domain.match_types import Instruction, Mentality
-from goaletto.domain.stadium import stadium_level
 from goaletto.domain.staff_effects import POLICY as LEGACY_TRAINING_STAFF_POLICY
 from goaletto.domain.training import LEGACY_SPECIALISTS, SPECIALISTS, Focus, Intensity
 from goaletto.infrastructure.database import Database
@@ -55,6 +50,7 @@ from goaletto.infrastructure.models import (
 )
 from goaletto.miniapp.auth import read_actor
 from goaletto.miniapp.commands import JSON_VALUE
+from goaletto.miniapp.facilities import load_facilities
 from goaletto.miniapp.finance import finance_read
 from goaletto.miniapp.squad import match_portrait
 from goaletto.presentation.person_names import person_name
@@ -225,12 +221,10 @@ async def load_form(
                     _take(person, "id", "name", "age")
                     for _, person in market_screen.sell_candidates
                 ]
-            case "academy":
-                academy_screen = await academy.load_academy(session, actor, record=False)
-                value = _document(academy_screen, "candidates")
-                value["candidates"] = [
-                    _document(item, "caps") for item in academy_screen.candidates
-                ]
+            case "academy" | "academy-history" | "academy-cohort" | "stadium":
+                value = await load_facilities(
+                    session, actor, resource, page=page, object_id=object_id
+                )
             case "scout":
                 scout_screen = await scouting.load_scout(session, actor, record=False)
                 value = _document(scout_screen, "scout", "missions", "findings")
@@ -273,18 +267,6 @@ async def load_form(
                     }
                     for item in staff_screen.items
                 ]
-            case "stadium":
-                stadium_screen = await stadium.load_stadium(session, actor, record=False)
-                value = _document(stadium_screen, "expansion")
-                value["expansion"] = _take(
-                    stadium_screen.expansion, "id", "status", "to_capacity", "due_at", "cost"
-                )
-                level = stadium_level(stadium_screen.capacity)
-                value["next_expansion"] = (
-                    {"capacity": STADIUM_CAPACITIES[level], "cost": str(STADIUM_PRICES[level])}
-                    if stadium_screen.expansion is None and level < len(STADIUM_CAPACITIES)
-                    else None
-                )
             case "finances" | "finance-cycles" | "finance-cycle":
                 value = await finance_read(session, actor, resource, page=page, object_id=object_id)
             case "friendly":

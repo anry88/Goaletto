@@ -683,6 +683,36 @@ h1 {
   margin-block: 0.35rem;
 }
 
+#facilities-content > .offer,
+.facility-candidates .offer {
+  margin-block: 0.35rem;
+}
+
+#facilities-confirm {
+  box-sizing: border-box;
+  width: min(32rem, calc(100% - 1.5rem));
+  max-height: 80vh;
+  padding: 1rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.6rem;
+  color: var(--ink);
+  background: var(--light);
+}
+
+#facilities-confirm::backdrop {
+  background: rgb(15 29 23 / 70%);
+}
+
+#facilities-confirm h2 {
+  margin-top: 0;
+}
+
+#facilities-confirm .action,
+#facilities-confirm .offer {
+  width: 100%;
+  margin-top: 0.4rem;
+}
+
 #development-pages {
   flex-wrap: wrap;
 }

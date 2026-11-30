@@ -420,6 +420,7 @@ def create_app(
             "/lineup.js": ("lineup.js", "text/javascript"),
             "/training.js": ("training.js", "text/javascript"),
             "/finance.js": ("finance.js", "text/javascript"),
+            "/facilities.js": ("facilities.js", "text/javascript"),
             "/app.css": ("app.css", "text/css"),
         }[path]
         return web.Response(
@@ -437,6 +438,7 @@ def create_app(
     app.router.add_get("/lineup.js", assets)
     app.router.add_get("/training.js", assets)
     app.router.add_get("/finance.js", assets)
+    app.router.add_get("/facilities.js", assets)
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)

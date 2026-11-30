@@ -66,6 +66,11 @@ class CandidateView:
     caps: dict[str, int]
     status: str
     country_code: str | None = None
+    id: UUID | None = None
+
+    @property
+    def high_potential(self) -> bool:
+        return max(self.caps.values(), default=0) >= 12
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,7 @@ class AcademyScreen:
     candidates: tuple[CandidateView, ...]
     intake_open: bool = True
     signing_opens_at: datetime | None = None
+    signing_closes_at: datetime | None = None
 
 
 async def current_season(session: AsyncSession, club_id: UUID) -> Season:
@@ -305,7 +311,7 @@ async def _roster_size(session: AsyncSession, club_id: UUID) -> int:
     )
 
 
-def _view(row: AcademyCandidate | AcademyProspect) -> CandidateView:
+def candidate_view(row: AcademyCandidate | AcademyProspect) -> CandidateView:
     return CandidateView(
         slot=row.slot,
         name=row.name,
@@ -316,6 +322,7 @@ def _view(row: AcademyCandidate | AcademyProspect) -> CandidateView:
         skills=dict(row.skills),
         caps=dict(row.caps),
         status=row.status if isinstance(row, AcademyCandidate) else "prospect",
+        id=row.id,
     )
 
 
@@ -332,10 +339,10 @@ async def load_academy(
     )
     if intake_open:
         rows = await ensure_intake(session, club.id, season.id, club.academy_level)
-        views = tuple(_view(row) for row in rows)
+        views = tuple(candidate_view(row) for row in rows)
         signed = sum(1 for row in rows if row.status == "signed")
     else:
-        views = tuple(_view(row) for row in await ensure_prospects(session, club, season))
+        views = tuple(candidate_view(row) for row in await ensure_prospects(session, club, season))
         signed = 0
     roster = await _roster_size(session, club.id)
     if record:
@@ -359,6 +366,9 @@ async def load_academy(
         candidates=views,
         intake_open=intake_open,
         signing_opens_at=None if intake_open else season.ends_at,
+        signing_closes_at=midnight(season.cycle_epoch)
+        if intake_open and season.cycle_epoch is not None
+        else None,
     )
 
 

@@ -52,7 +52,7 @@ def _candidate_lines(view: CandidateView) -> list[str]:
     )
     if view.status == "signed":
         header = f"{header} · {tr('✓ подписан')}"
-    hint = tr("Высокий потенциал") if max(view.caps.values()) >= 12 else tr("Есть запас для роста")
+    hint = tr("Высокий потенциал") if view.high_potential else tr("Есть запас для роста")
     return [
         header,
         tr("   Ключевые: {skills}", skills=_top_skills(view.skills)),

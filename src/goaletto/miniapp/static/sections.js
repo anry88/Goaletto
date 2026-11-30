@@ -111,16 +111,6 @@ function overviewRows(key, d, locale) {
         ...Object.entries(d.search_fees ?? {}).map(([days, fee]) => [l.searchDays(days), money(fee)]),
         ...(d.findings ?? []).map((item) => [item.person.name, terms(item.terms.fee, item.terms.cycle_rate)]),
       ];
-    case "academy":
-      return [[l.level, d.level], [l.upgrade, d.next_upgrade_cost == null ? null : money(d.next_upgrade_cost)],
-        ...(d.candidates ?? []).map((item) => [item.name, item.position])];
-    case "stadium":
-      return [
-        [l.capacity, money(d.capacity)], [l.supporters, money(d.supporters)],
-        [l.expanding, d.expansion ? money(d.expansion.to_capacity) : null],
-        [d.next_expansion ? `${l.expansionPrice} ${money(d.next_expansion.capacity)}` : l.upgrade,
-          d.next_expansion ? money(d.next_expansion.cost) : null],
-      ];
     case "friendly":
       return [...(d.incoming ?? []), ...(d.outgoing ?? []), ...(d.recent ?? [])]
         .map((item) => [`${item.home_name} — ${item.away_name}`, item.day]);

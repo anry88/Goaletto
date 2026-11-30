@@ -12,6 +12,7 @@
     <script defer src="/lineup.js"></script>
     <script defer src="/training.js"></script>
     <script defer src="/finance.js"></script>
+    <script defer src="/facilities.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -157,6 +158,16 @@
         <button id="finance-back" class="text-button" type="button"></button>
         <h1 id="finance-title"></h1>
         <div id="finance-content"></div>
+      </section>
+      <section id="facilities-panel" aria-labelledby="facilities-title" hidden>
+        <button id="facilities-back" class="text-button" type="button"></button>
+        <h1 id="facilities-title"></h1>
+        <p id="facilities-notice" class="player-meta" role="status" hidden></p>
+        <div id="facilities-content"></div>
+        <dialog id="facilities-confirm" aria-labelledby="facilities-confirm-title">
+          <h2 id="facilities-confirm-title"></h2>
+          <div id="facilities-confirm-content"></div>
+        </dialog>
       </section>
     </main>
   </body>
