@@ -1,6 +1,6 @@
 """Owned club calendar using the same plans and results as the Telegram bot."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from goaletto.application.schedule import ScheduleEntry, load_schedule
 from goaletto.domain.kickoff import local_datetime
@@ -38,4 +38,43 @@ async def load_calendar(
             }
             for day in screen.days
         ],
+    }
+
+
+async def load_next_match(database: Database, telegram_id: int, now: datetime) -> dict[str, object]:
+    async with database.transaction() as session:
+        actor = await read_actor(session, telegram_id, now)
+        screen = await load_schedule(session, actor, record=False, days_per_page=11)
+    candidates = (
+        entry
+        for day in screen.days
+        for entry in day.entries
+        if entry.competition != "training"
+        and entry.status in {"scheduled", "unannounced"}
+        and (entry.kickoff is None or entry.kickoff >= now)
+    )
+    entry = min(
+        candidates,
+        key=lambda entry: (
+            entry.day,
+            entry.kickoff is None,
+            entry.kickoff or datetime.max.replace(tzinfo=UTC),
+            entry.id,
+        ),
+        default=None,
+    )
+    if entry is None:
+        return {"match": None}
+    return {
+        "match": {
+            **_event(entry, screen.zone),
+            "day": entry.day.isoformat(),
+            "venue": entry.venue,
+            "lineup_lock": (
+                local_datetime(entry.lineup_lock_at, screen.zone)
+                if entry.lineup_lock_at is not None
+                else None
+            ),
+            "locked": entry.lineup_lock_at is not None and entry.lineup_lock_at <= now,
+        }
     }

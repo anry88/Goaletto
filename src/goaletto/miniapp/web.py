@@ -18,7 +18,7 @@ from goaletto.application.onboarding import ClubUnavailable
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import Manager
 from goaletto.miniapp.auth import telegram_user
-from goaletto.miniapp.calendar import load_calendar
+from goaletto.miniapp.calendar import load_calendar, load_next_match
 from goaletto.miniapp.entry import list_offers, select_club
 from goaletto.miniapp.squad import load_player, load_squad
 
@@ -205,6 +205,21 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
             return error("unavailable", 503)
         return web.json_response(data, headers=RESPONSE_HEADERS)
 
+    async def next_match(request: web.Request) -> web.Response:
+        now = datetime.now(UTC)
+        user = authenticate(request, now)
+        if isinstance(user, web.Response):
+            return user
+        try:
+            async with asyncio.timeout(5):
+                data = await load_next_match(database, user.id, now)
+        except (PermissionDenied, ValueError):
+            return error("match_unavailable", 404)
+        except (OSError, SQLAlchemyError, TimeoutError) as exc:
+            logger.warning("Mini App next match unavailable (%s)", type(exc).__name__)
+            return error("unavailable", 503)
+        return web.json_response(data, headers=RESPONSE_HEADERS)
+
     async def assets(request: web.Request) -> web.Response:
         path = request.path
         filename, content_type = {
@@ -226,6 +241,7 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)
     app.router.add_get("/api/v1/calendar", calendar, allow_head=False)
+    app.router.add_get("/api/v1/match/next", next_match, allow_head=False)
     app.router.add_get("/api/v1/squad", roster, allow_head=False)
     app.router.add_get("/api/v1/squad/{person_id}", roster, allow_head=False)
     app.router.add_post("/api/v1/clubs/claim", club_claim)

@@ -22,6 +22,10 @@ const calendarPanel = document.querySelector("#calendar-panel");
 const calendarBack = document.querySelector("#calendar-back");
 const calendarPrev = document.querySelector("#calendar-prev");
 const calendarNext = document.querySelector("#calendar-next");
+const openMatch = document.querySelector("#open-match");
+const matchPanel = document.querySelector("#match-panel");
+const matchBack = document.querySelector("#match-back");
+const matchCalendar = document.querySelector("#match-calendar");
 
 const languages = {
   ru: {
@@ -47,9 +51,14 @@ const languages = {
     capacity: "Места на стадионе",
     squad: "Состав",
     calendar: "Календарь",
-    calendarZone: "Дни по UTC. Время событий",
     previous: "← Предыдущие дни",
     following: "Следующие дни →",
+    nextMatch: "Ближайший матч",
+    noMatch: "В ближайшие дни матчей нет.",
+    matchPending: "Время уточняется",
+    lineupUntil: "Состав можно изменить до",
+    lineupLocked: "Состав зафиксирован",
+    venues: {home: "Дома", away: "В гостях", neutral: "Нейтральное поле"},
     noEvents: "Событий нет",
     unknownOpponent: "Соперник не определён",
     competitions: {league: "Лига", cup: "Кубок", champions: "Кубок чемпионов", friendly: "Товарищеский матч", training: "Тренировка"},
@@ -100,9 +109,14 @@ const languages = {
     capacity: "Stadium seats",
     squad: "Squad",
     calendar: "Calendar",
-    calendarZone: "Days in UTC. Event times",
     previous: "← Previous days",
     following: "Next days →",
+    nextMatch: "Next match",
+    noMatch: "No matches are coming up in the next few days.",
+    matchPending: "Kickoff to be confirmed",
+    lineupUntil: "Edit the lineup until",
+    lineupLocked: "Lineup locked",
+    venues: {home: "Home", away: "Away", neutral: "Neutral ground"},
     noEvents: "No events",
     unknownOpponent: "Opponent to be confirmed",
     competitions: {league: "League", cup: "Cup", champions: "Champions Cup", friendly: "Friendly", training: "Training"},
@@ -159,10 +173,13 @@ function setLocale(language) {
   calendarBack.textContent = words.clubBack;
   calendarPrev.textContent = words.previous;
   calendarNext.textContent = words.following;
+  openMatch.textContent = words.nextMatch;
+  matchBack.textContent = words.clubBack;
+  matchCalendar.textContent = words.calendar;
 }
 
 function showPanel(panel) {
-  for (const section of [clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel]) {
+  for (const section of [clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel]) {
     section.hidden = section !== panel;
   }
 }
@@ -404,7 +421,6 @@ function renderCalendar(data) {
   const words = languages[locale];
   calendarPage = data.page;
   document.querySelector("#calendar-title").textContent = words.calendar;
-  document.querySelector("#calendar-zone").textContent = `${words.calendarZone} · ${data.zone}`;
   const target = document.querySelector("#calendar-days");
   target.replaceChildren();
   const dates = new Intl.DateTimeFormat(locale, {
@@ -461,6 +477,42 @@ function loadCalendar(page) {
   return request(`/api/v1/calendar?page=${page}`, renderCalendar);
 }
 
+function renderMatch(data) {
+  const words = languages[locale];
+  document.querySelector("#match-title").textContent = words.nextMatch;
+  const card = document.querySelector("#match-card");
+  const empty = document.querySelector("#match-empty");
+  const match = data.match;
+  card.hidden = !match;
+  empty.hidden = Boolean(match);
+  if (match) {
+    document.querySelector("#match-competition").textContent = [
+      words.competitions[match.competition], words.venues[match.venue],
+    ].filter(Boolean).join(" · ");
+    const teams = document.querySelector("#match-teams");
+    teams.replaceChildren();
+    for (const team of [match.home, match.away]) {
+      const name = document.createElement("strong");
+      name.textContent = team ?? words.unknownOpponent;
+      teams.append(name);
+    }
+    const date = new Intl.DateTimeFormat(locale, {
+      day: "numeric", month: "long", timeZone: "UTC",
+    }).format(new Date(match.day));
+    document.querySelector("#match-kickoff").textContent = match.kickoff ?? `${date} · ${words.matchPending}`;
+    const lineup = document.querySelector("#match-lineup");
+    lineup.hidden = match.lineup_lock === null;
+    lineup.textContent = match.locked ? words.lineupLocked : `${words.lineupUntil} ${match.lineup_lock}`;
+  } else {
+    empty.textContent = words.noMatch;
+  }
+  showPanel(matchPanel);
+}
+
+function loadMatch() {
+  return request("/api/v1/match/next", renderMatch);
+}
+
 setLocale(locale);
 if (launch) {
   telegram.ready();
@@ -470,10 +522,14 @@ if (launch) {
     if (!playerPanel.hidden && currentPlayer) loadPlayer(currentPlayer);
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
+    else if (!matchPanel.hidden) loadMatch();
     else if (!selection.hidden) loadOffers(page);
     else loadHome();
   });
   openSquad.addEventListener("click", loadSquad);
+  openMatch.addEventListener("click", loadMatch);
+  matchBack.addEventListener("click", loadHome);
+  matchCalendar.addEventListener("click", () => loadCalendar(1));
   openCalendar.addEventListener("click", () => loadCalendar(1));
   calendarBack.addEventListener("click", loadHome);
   calendarPrev.addEventListener("click", () => loadCalendar(calendarPage - 1));

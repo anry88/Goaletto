@@ -256,7 +256,9 @@ h1 {
 }
 
 #squad-panel h1,
-#player-panel h1 {
+#player-panel h1,
+#calendar-panel h1,
+#match-panel h1 {
   font-size: clamp(1.8rem, 7vw, 3rem);
 }
 
@@ -338,4 +340,29 @@ h1 {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 0.5rem;
+}
+
+
+.match-action {
+  grid-column: 1 / -1;
+}
+
+.next-match {
+  margin-top: 1rem;
+  padding: 1rem;
+  color: var(--light);
+  background: var(--moss);
+  border-radius: 0.6rem;
+}
+
+.next-match p {
+  margin: 0.4rem 0;
+}
+
+.match-teams {
+  display: grid;
+  gap: 0.3rem;
+  margin-block: 0.8rem;
+  font-size: 1.3rem;
+  overflow-wrap: anywhere;
 }

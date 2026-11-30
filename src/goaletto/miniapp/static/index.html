@@ -37,6 +37,7 @@
           </div>
         </dl>
         <nav class="club-actions">
+          <button id="open-match" class="action match-action" type="button">Ближайший матч</button>
           <button id="open-squad" class="action" type="button">Состав</button>
           <button id="open-calendar" class="action" type="button">Календарь</button>
         </nav>
@@ -82,12 +83,23 @@
       <section id="calendar-panel" hidden>
         <button id="calendar-back" class="text-button" type="button"></button>
         <h1 id="calendar-title"></h1>
-        <p id="calendar-zone" class="player-meta"></p>
         <div id="calendar-days"></div>
         <div class="calendar-nav">
           <button id="calendar-prev" class="text-button" type="button" hidden></button>
           <button id="calendar-next" class="text-button" type="button" hidden></button>
         </div>
+      </section>
+      <section id="match-panel" hidden>
+        <button id="match-back" class="text-button" type="button"></button>
+        <h1 id="match-title"></h1>
+        <p id="match-empty"></p>
+        <article class="next-match" id="match-card" hidden>
+          <p id="match-competition"></p>
+          <div class="match-teams" id="match-teams"></div>
+          <p id="match-kickoff"></p>
+          <p id="match-lineup"></p>
+        </article>
+        <button id="match-calendar" class="text-button" type="button"></button>
       </section>
     </main>
   </body>

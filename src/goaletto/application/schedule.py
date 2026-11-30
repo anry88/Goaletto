@@ -52,6 +52,7 @@ class ScheduleEntry:
     focus: str | None = None
     intensity: str | None = None
     result: ScheduleResult | None = None
+    lineup_lock_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -126,12 +127,19 @@ async def load_schedule(
     ownership_id: UUID | None = None,
     competition: str | None = None,
     record: bool = True,
+    days_per_page: int = 5,
 ) -> ScheduleScreen:
     owner, club = await owned_club(session, actor)
     if ownership_id is not None and owner.id != ownership_id:
         raise PermissionDenied("Schedule belongs to an earlier owner")
     allowed = (None, "cup", "champions", "friendly")
-    if type(page) is not int or page < 1 or competition not in allowed:
+    if (
+        type(page) is not int
+        or page < 1
+        or competition not in allowed
+        or type(days_per_page) is not int
+        or not 1 <= days_per_page <= 11
+    ):
         raise ValueError("Invalid schedule page")
     season = await session.scalar(
         select(Season)
@@ -202,8 +210,8 @@ async def load_schedule(
     tie_ids = {plan.id: _tie_id(plan) for plan in visible}
     if competition is None:
         all_days = tuple(actor.at.date() + timedelta(days=i) for i in range(11))
-        pages = (len(all_days) + 4) // 5
-        chosen = all_days[(page - 1) * 5 : page * 5]
+        pages = (len(all_days) + days_per_page - 1) // days_per_page
+        chosen = all_days[(page - 1) * days_per_page : page * days_per_page]
         visible = [plan for plan in visible if plan.assigned_day in chosen]
     else:
         # Paginate whole ties so their two legs stay on the same page.
@@ -287,6 +295,9 @@ async def load_schedule(
                 plan.leg,
                 fixture.status if fixture else "unannounced",
                 result=_schedule_result(plan, receipt, tie, names) if receipt else None,
+                lineup_lock_at=fixture.lineup_lock_at
+                if fixture and fixture.status == "scheduled"
+                else None,
             )
         )
     if competition is None:
