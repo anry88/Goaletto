@@ -227,7 +227,9 @@ async def get_owned_club(session: AsyncSession, actor: Actor, *, record: bool = 
     return _club_card(club, league.tier, await vip_payment(session, club.id, actor.at) is not None)
 
 
-async def get_squad_page(session: AsyncSession, actor: Actor, page: int) -> SquadPage:
+async def get_squad_page(
+    session: AsyncSession, actor: Actor, page: int, *, record: bool = True
+) -> SquadPage:
     if type(page) is not int or page < 1 or page > 20:
         raise ValueError("Invalid squad page")
     if not session.in_transaction():
@@ -289,14 +291,15 @@ async def get_squad_page(session: AsyncSession, actor: Actor, page: int) -> Squa
                 injured=row.injured_until is not None and row.injured_until > actor.at,
             )
         )
-    await user_effect(
-        session,
-        actor,
-        "lineup_opened",
-        Surface.SQUAD,
-        ownership=ownership,
-        club_id=club.id,
-    )
+    if record:
+        await user_effect(
+            session,
+            actor,
+            "lineup_opened",
+            Surface.SQUAD,
+            ownership=ownership,
+            club_id=club.id,
+        )
     return SquadPage(
         card,
         tuple(members),
@@ -307,7 +310,9 @@ async def get_squad_page(session: AsyncSession, actor: Actor, page: int) -> Squa
     )
 
 
-async def get_player_card(session: AsyncSession, actor: Actor, person_id: UUID) -> PlayerCard:
+async def get_player_card(
+    session: AsyncSession, actor: Actor, person_id: UUID, *, record: bool = True
+) -> PlayerCard:
     if not isinstance(person_id, UUID):
         raise ValueError("Invalid player identity")
     if not session.in_transaction():
@@ -350,14 +355,15 @@ async def get_player_card(session: AsyncSession, actor: Actor, person_id: UUID) 
     )
     if identity is None:
         raise ValueError("Portrait identity is missing")
-    await user_effect(
-        session,
-        actor,
-        "lineup_opened",
-        Surface.SQUAD,
-        ownership=ownership,
-        club_id=club.id,
-    )
+    if record:
+        await user_effect(
+            session,
+            actor,
+            "lineup_opened",
+            Surface.SQUAD,
+            ownership=ownership,
+            club_id=club.id,
+        )
     from goaletto.application.recovery import EnergyStatus, energy_status
 
     energy = (

@@ -19,6 +19,7 @@ from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import Manager
 from goaletto.miniapp.auth import telegram_user
 from goaletto.miniapp.entry import list_offers, select_club
+from goaletto.miniapp.squad import load_player, load_squad
 
 STATIC = Path(__file__).with_name("static")
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ RESPONSE_HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self' https://telegram.org; "
-        "style-src 'self'; connect-src 'self' https://web.telegram.org; "
+        "style-src 'self'; img-src data:; connect-src 'self' https://web.telegram.org; "
         "base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org"
     ),
     "Referrer-Policy": "no-referrer",
@@ -166,6 +167,25 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
             headers=RESPONSE_HEADERS,
         )
 
+    async def roster(request: web.Request) -> web.Response:
+        now = datetime.now(UTC)
+        user = authenticate(request, now)
+        if isinstance(user, web.Response):
+            return user
+        try:
+            async with asyncio.timeout(8):
+                if "person_id" in request.match_info:
+                    person_id = UUID(request.match_info["person_id"])
+                    data = await load_player(database, user.id, person_id, now)
+                else:
+                    data = await load_squad(database, user.id, now)
+        except (PermissionDenied, ValueError):
+            return error("roster_unavailable", 404)
+        except (OSError, SQLAlchemyError, TimeoutError) as exc:
+            logger.warning("Mini App roster unavailable (%s)", type(exc).__name__)
+            return error("unavailable", 503)
+        return web.json_response(data, headers=RESPONSE_HEADERS)
+
     async def assets(request: web.Request) -> web.Response:
         path = request.path
         filename, content_type = {
@@ -186,5 +206,7 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)
+    app.router.add_get("/api/v1/squad", roster, allow_head=False)
+    app.router.add_get("/api/v1/squad/{person_id}", roster, allow_head=False)
     app.router.add_post("/api/v1/clubs/claim", club_claim)
     return app
