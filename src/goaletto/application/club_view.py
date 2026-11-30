@@ -5,7 +5,7 @@ game action receipt, so a former owner's stale buttons cannot read the club
 after release. Analytics opt-out never disables the operational receipt.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID, uuid5
 
@@ -54,6 +54,7 @@ class ClubCard:
     kit_version: int
     vip: bool = False
     country_code: str | None = None
+    ownership_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -224,7 +225,10 @@ async def get_owned_club(session: AsyncSession, actor: Actor, *, record: bool = 
         )
     from goaletto.application.cosmetics import vip_payment
 
-    return _club_card(club, league.tier, await vip_payment(session, club.id, actor.at) is not None)
+    return replace(
+        _club_card(club, league.tier, await vip_payment(session, club.id, actor.at) is not None),
+        ownership_id=ownership.id,
+    )
 
 
 async def get_squad_page(

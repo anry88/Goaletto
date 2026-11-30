@@ -366,3 +366,53 @@ h1 {
   font-size: 1.3rem;
   overflow-wrap: anywhere;
 }
+
+#club-kit {
+  z-index: 1;
+  width: 68px;
+  height: 68px;
+  border-radius: 0.4rem;
+}
+
+.section-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.section-grid button {
+  min-width: 0;
+}
+
+#section-panel h1 {
+  font-size: clamp(1.8rem, 7vw, 3rem);
+}
+
+#section-note:empty {
+  display: none;
+}
+
+#connection-notice {
+  margin: 0.75rem 0;
+  padding: 0.65rem 0.85rem;
+  background: var(--light);
+  border-left: 3px solid var(--burgundy);
+}
+
+#feedback-comment {
+  margin-top: 1rem;
+}
+
+#feedback-comment textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin: 0.4rem 0 0.75rem;
+  padding: 0.65rem;
+  color: var(--ink);
+  background: var(--light);
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  font: inherit;
+}

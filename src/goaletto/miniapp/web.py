@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+from base64 import b64encode
 from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from pathlib import Path
 from time import monotonic
 from typing import Literal, TypedDict
@@ -21,6 +23,7 @@ from goaletto.application.game_actions import Actor, PermissionDenied, owned_clu
 from goaletto.application.lineup import LineupLocked, LineupStale
 from goaletto.application.live_commands import CommandUnavailable
 from goaletto.application.onboarding import ClubUnavailable
+from goaletto.domain.nationalities import flag
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import Manager
 from goaletto.miniapp.auth import read_actor, telegram_user
@@ -32,9 +35,10 @@ from goaletto.miniapp.commands import (
     StaleOwnership,
     execute_command,
 )
-from goaletto.miniapp.entry import list_offers, select_club
+from goaletto.miniapp.entry import list_offers, prepare_entry, select_club
 from goaletto.miniapp.reads import load_form
 from goaletto.miniapp.squad import load_player, load_squad
+from goaletto.portraits.club_kit import render_club_kit
 
 STATIC = Path(__file__).with_name("static")
 logger = logging.getLogger(__name__)
@@ -57,6 +61,9 @@ class ClubSummary(TypedDict):
     supporters: int
     stadium_capacity: int
     vip: bool
+    flag: str
+    kit_png: str | None
+    ownership_id: str | None
 
 
 class Home(TypedDict):
@@ -80,6 +87,14 @@ async def load_home(database: Database, telegram_id: int, *, now: datetime) -> H
         return home
 
 
+@lru_cache(maxsize=128)
+def _kit_png(primary: str, secondary: str) -> str | None:
+    try:
+        return b64encode(render_club_kit(primary, secondary)).decode("ascii")
+    except ValueError:
+        return None
+
+
 def club_summary(card: ClubCard) -> ClubSummary:
     return {
         "name": card.name,
@@ -88,6 +103,9 @@ def club_summary(card: ClubCard) -> ClubSummary:
         "supporters": card.supporters,
         "stadium_capacity": card.stadium_capacity,
         "vip": card.vip,
+        "flag": flag(card.country_code) if card.country_code else "",
+        "kit_png": _kit_png(card.kit_primary, card.kit_secondary),
+        "ownership_id": str(card.ownership_id) if card.ownership_id else None,
     }
 
 
@@ -165,6 +183,18 @@ def create_app(
             },
             headers=RESPONSE_HEADERS,
         )
+
+    async def club_prepare(request: web.Request) -> web.Response:
+        now = datetime.now(UTC)
+        user = authenticate(request, now)
+        if isinstance(user, web.Response):
+            return user
+        try:
+            async with asyncio.timeout(5):
+                state = await prepare_entry(database, user.id, now)
+        except (OSError, SQLAlchemyError, TimeoutError):
+            return error("unavailable", 503)
+        return web.json_response({"status": state}, headers=RESPONSE_HEADERS)
 
     async def club_claim(request: web.Request) -> web.Response:
         now = datetime.now(UTC)
@@ -378,6 +408,7 @@ def create_app(
         filename, content_type = {
             "/": ("index.html", "text/html"),
             "/app.js": ("app.js", "text/javascript"),
+            "/sections.js": ("sections.js", "text/javascript"),
             "/app.css": ("app.css", "text/css"),
         }[path]
         return web.Response(
@@ -390,6 +421,7 @@ def create_app(
     app = web.Application(client_max_size=128 * 1024, middlewares=[api_origin])
     app.router.add_get("/", assets)
     app.router.add_get("/app.js", assets)
+    app.router.add_get("/sections.js", assets)
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)
@@ -402,4 +434,5 @@ def create_app(
     app.router.add_post("/api/v1/commands", command)
     app.router.add_get("/api/v1/game/{resource}", form, allow_head=False)
     app.router.add_post("/api/v1/clubs/claim", club_claim)
+    app.router.add_post("/api/v1/clubs/prepare", club_prepare)
     return app

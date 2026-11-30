@@ -3,7 +3,8 @@
 import logging
 from secrets import compare_digest
 
-from aiogram import Bot
+from aiogram import Bot, Dispatcher
+from aiogram.dispatcher.event.bases import UNHANDLED
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
@@ -11,6 +12,34 @@ from aiohttp import web
 
 WEBHOOK_PATH = "/telegram/webhook"
 SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"
+LINK_VIEWS = frozenset(
+    {
+        "home",
+        "match",
+        "calendar",
+        "squad",
+        "lineup",
+        "training",
+        "market",
+        "free-agents",
+        "staff",
+        "staff-market",
+        "scout",
+        "academy",
+        "stadium",
+        "finances",
+        "friendly",
+        "history",
+        "seasons",
+        "standings",
+        "settings",
+        "country",
+        "rename",
+        "stars",
+        "help",
+        "feedback",
+    }
+)
 logger = logging.getLogger(__name__)
 
 
@@ -21,13 +50,15 @@ def register_chat(
     public_url: str,
     secret: str,
     allowed_ids: frozenset[int],
+    dispatcher: Dispatcher | None = None,
 ) -> None:
     expected = secret.encode()
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="Goaletto", web_app=WebAppInfo(url=public_url))]
-        ]
-    )
+
+    def keyboard(view: str) -> InlineKeyboardMarkup:
+        url = f"{public_url}?view={view}" if view else public_url
+        return InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="Goaletto", web_app=WebAppInfo(url=url))]]
+        )
 
     async def receive(request: web.Request) -> web.Response:
         headers = request.headers.getall(SECRET_HEADER, [])
@@ -41,16 +72,45 @@ def register_chat(
             update = Update.model_validate(await request.json())
         except ValueError:
             return web.Response(status=400)
-        message = update.message
+        callback = update.callback_query
+        message = update.message or (callback.message if callback else None)
+        sender = (
+            callback.from_user
+            if callback
+            else (update.message.from_user if update.message else None)
+        )
         if (
             message is None
             or message.chat.type != ChatType.PRIVATE
-            or message.from_user is None
-            or message.from_user.is_bot
+            or sender is None
+            or sender.is_bot
         ):
             return web.Response()
-        allowed = message.from_user.id in allowed_ids
-        english = (message.from_user.language_code or "").startswith("en")
+        allowed = sender.id in allowed_ids
+        english = (sender.language_code or "").startswith("en")
+        route = ""
+        if update.message and update.message.text:
+            head, _, args = update.message.text.partition(" ")
+            target = args.strip().removeprefix("app_")
+            if (
+                head.split("@", 1)[0] == "/start"
+                and args.startswith("app_")
+                and target in LINK_VIEWS
+            ):
+                route = target
+        try:
+            if allowed and dispatcher is not None and not route:
+                handled = await dispatcher.feed_update(bot, update)
+                if handled is not UNHANDLED:
+                    return web.Response()
+            if callback:
+                await bot.answer_callback_query(callback.id)
+                return web.Response()
+        except TelegramForbiddenError:
+            return web.Response()
+        except TelegramAPIError as exc:
+            logger.warning("Test bot dispatch unavailable (%s)", type(exc).__name__)
+            return web.Response(status=503)
         if allowed:
             text = (
                 "Open the Goaletto test app using the button."
@@ -67,7 +127,7 @@ def register_chat(
             await bot.send_message(
                 chat_id=message.chat.id,
                 text=text,
-                reply_markup=keyboard if allowed else None,
+                reply_markup=keyboard(route) if allowed else None,
                 request_timeout=8,
             )
         except TelegramForbiddenError:

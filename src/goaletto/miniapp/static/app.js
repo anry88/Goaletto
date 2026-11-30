@@ -27,6 +27,18 @@ const matchPanel = document.querySelector("#match-panel");
 const matchBack = document.querySelector("#match-back");
 const matchCalendar = document.querySelector("#match-calendar");
 
+const sectionPanel = document.querySelector("#section-panel");
+const sectionNav = document.querySelector("#club-sections");
+const sectionBack = document.querySelector("#section-back");
+const sectionActions = document.querySelector("#section-actions");
+const sectionNote = document.querySelector("#section-note");
+const sectionDetails = document.querySelector("#section-details");
+const connectionNotice = document.querySelector("#connection-notice");
+const entryHelp = document.querySelector("#entry-help");
+const feedbackComment = document.querySelector("#feedback-comment");
+const feedbackText = document.querySelector("#feedback-text");
+const hasSection = (view) => Object.prototype.hasOwnProperty.call(sectionTitles, view);
+
 const languages = {
   ru: {
     title: "Мой клуб",
@@ -152,6 +164,77 @@ let page = 1;
 let selected = null;
 let currentPlayer = null;
 let calendarPage = 1;
+let ownerId = null;
+let route = {view: "home"};
+let retryRead = null;
+let offerRequestNeeded = false;
+let feedbackId = null;
+let feedbackDraft = null;
+let returnRoute = null;
+let retryIsWrite = false;
+
+function validRoute(value) {
+  if (!value || typeof value.view !== "string") return null;
+  if (value.view === "player") {
+    return typeof value.arg === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.arg)
+      ? {view: "player", arg: value.arg} : null;
+  }
+  if (value.view === "calendar") {
+    return {view: "calendar", arg: [1, 2, 3].includes(value.arg) ? value.arg : 1};
+  }
+  if (["home", "squad", "match"].includes(value.view) || hasSection(value.view)) {
+    return {view: value.view};
+  }
+  return null;
+}
+
+function remember() {
+  try {
+    if (ownerId) {
+      localStorage.setItem(`goaletto:view:${ownerId}`, JSON.stringify({route, back: returnRoute}));
+    }
+  } catch {
+    // Telegram may block storage; the current WebView can still navigate.
+  }
+}
+
+function rememberedView() {
+  try {
+    if (!ownerId) return null;
+    const stored = JSON.parse(localStorage.getItem(`goaletto:view:${ownerId}`));
+    returnRoute = validRoute(stored?.back);
+    return validRoute(stored?.route);
+  } catch {
+    return null;
+  }
+}
+
+function asLink(label, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "offer";
+  button.textContent = label;
+  button.addEventListener("click", action);
+  return button;
+}
+
+function setRoute(view, arg) {
+  route = arg === undefined ? {view} : {view, arg};
+  remember();
+  if (view === "home") telegram?.BackButton?.hide();
+  else telegram?.BackButton?.show();
+}
+
+function goBack() {
+  if (busy) return;
+  if (returnRoute && route.view !== "player") {
+    const target = returnRoute;
+    returnRoute = null;
+    goTo(target);
+  } else if (route.view === "player") loadSquad();
+  else if (!selection.hidden && selected) loadOffers(page);
+  else loadHome();
+}
 
 function setLocale(language) {
   locale = language;
@@ -176,10 +259,16 @@ function setLocale(language) {
   openMatch.textContent = words.nextMatch;
   matchBack.textContent = words.clubBack;
   matchCalendar.textContent = words.calendar;
+  sectionBack.textContent = words.clubBack;
+  entryHelp.textContent = sectionTitle("help", locale);
+  sectionNav.setAttribute("aria-label", navMessages[locale].sections);
+  sectionNav.replaceChildren(
+    ...mainSections.map((view) => asLink(sectionTitle(view, locale), () => goTo({view}))),
+  );
 }
 
 function showPanel(panel) {
-  for (const section of [clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel]) {
+  for (const section of [clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel, sectionPanel]) {
     section.hidden = section !== panel;
   }
 }
@@ -187,12 +276,18 @@ function showPanel(panel) {
 function showNotice(key) {
   showPanel(notice);
   choose.hidden = key !== "noClub" && key !== "taken";
+  entryHelp.hidden = !launch || key === "loading";
+  if (!ownerId) telegram?.BackButton?.hide();
   statusLine.textContent = languages[locale][key];
 }
 
 function showClub(club) {
   const numbers = new Intl.NumberFormat(locale);
-  document.querySelector("#club-name").textContent = club.name;
+  document.querySelector("#club-name").textContent = [club.flag, club.name].filter(Boolean).join(" ");
+  const kit = document.querySelector("#club-kit");
+  kit.hidden = !club.kit_png;
+  if (club.kit_png) kit.src = `data:image/png;base64,${club.kit_png}`;
+  else kit.removeAttribute("src");
   document.querySelector("#tier").textContent = languages[locale].tier(club.tier);
   document.querySelector("#budget").textContent = numbers.format(BigInt(club.budget));
   document.querySelector("#supporters").textContent = numbers.format(club.supporters);
@@ -202,13 +297,21 @@ function showClub(club) {
   showPanel(clubPanel);
 }
 
-async function request(path, render, payload) {
+function connectionError(message) {
+  connectionNotice.textContent = message;
+  connectionNotice.hidden = !message;
+}
+
+async function request(path, render, payload, reject) {
   if (!launch || busy) return;
   busy = true;
+  if (!payload) retryRead = () => request(path, render, undefined, reject);
+  connectionError("");
+  retryIsWrite = Boolean(payload);
   const buttons = Array.from(document.querySelectorAll("main button"));
   buttons.forEach((button) => { button.disabled = true; });
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), payload ? 20000 : 8000);
+  const timeout = setTimeout(() => controller.abort(), payload ? 20000 : 9000);
   try {
     const headers = { Authorization: `Telegram ${launch}` };
     if (payload) headers["Content-Type"] = "application/json";
@@ -226,19 +329,23 @@ async function request(path, render, payload) {
       showNotice(response.status === 401 ? "expired" : "denied");
       return;
     }
-    if (response.status === 409) {
+    if (response.status === 409 && path.endsWith("/clubs/claim")) {
       selected = null;
       showNotice("taken");
       return;
     }
-    if (!response.ok) throw new Error("Club unavailable");
+    if (!response.ok) {
+      if (reject && response.status < 500) {
+        reject(response.status);
+        return;
+      }
+      throw new Error("Request failed");
+    }
     render(await response.json());
   } catch {
-    if (selected && payload && !selection.hidden) {
-      selectionNote.textContent = languages[locale].unavailable;
-    } else {
-      showNotice("unavailable");
-    }
+    if (notice.hidden === false && path === "/api/v1/home") showNotice("unavailable");
+    const words = navMessages[locale];
+    connectionError(navigator.onLine === false ? words.offline : payload ? words.writeError : words.error);
   } finally {
     clearTimeout(timeout);
     buttons.forEach((button) => { button.disabled = false; });
@@ -248,17 +355,60 @@ async function request(path, render, payload) {
 
 function renderHome(data) {
   setLocale(data.locale);
+  ownerId = data.club?.ownership_id ?? null;
   if (data.club) showClub(data.club);
   else showNotice("noClub");
+  returnRoute = null;
+  setRoute("home");
 }
 
-function loadHome() {
-  if (!busy && clubPanel.hidden && selection.hidden) showNotice("loading");
-  return request("/api/v1/home", renderHome);
+async function loadHome(options = {}) {
+  if (busy) return;
+  const previous = route;
+  const oldOwner = ownerId;
+  const activeSelection = !selection.hidden;
+  const continuingFeedback = previous.view === "feedback" && Boolean(feedbackId || feedbackDraft);
+  let follow = null;
+  if (!options.keep && clubPanel.hidden && selection.hidden) showNotice("loading");
+  await request("/api/v1/home", (data) => {
+    setLocale(data.locale);
+    ownerId = data.club?.ownership_id ?? null;
+    if (options.boot) {
+      follow = launchView() ?? rememberedView();
+    } else if (options.keep && oldOwner === ownerId && previous.view !== "home") {
+      follow = previous;
+    }
+    if (options.keep && !data.club && activeSelection) return;
+    if (options.keep && follow?.view === "feedback" && continuingFeedback) return;
+    if (!follow || follow.view === "home" || (!data.club && !["help", "feedback", "stars"].includes(follow.view))) {
+      follow = null;
+      renderHome(data);
+    }
+  });
+  retryRead = () => loadHome(options);
+  if (follow && !(options.keep && follow.view === "feedback" && continuingFeedback)) goTo(follow);
+}
+
+function launchView() {
+  const queryView = new URLSearchParams(location.search).get("view");
+  const start = telegram?.initDataUnsafe?.start_param ?? "";
+  return validRoute({view: queryView ?? start.replace(/^app_/, "")});
+}
+
+function goTo(destination) {
+  const target = validRoute(destination);
+  if (!target) return loadHome();
+  if (target.view === "home") return loadHome();
+  if (target.view === "squad") return loadSquad();
+  if (target.view === "calendar") return loadCalendar(target.arg);
+  if (target.view === "match") return loadMatch();
+  if (target.view === "player") return loadPlayer(target.arg);
+  return loadSection(target.view);
 }
 
 function showSelection() {
   showPanel(selection);
+  telegram?.BackButton?.show();
 }
 
 function showConfirm(club) {
@@ -279,6 +429,7 @@ function loadOffers(number) {
     showSelection();
     page = number;
     selected = null;
+    offerRequestNeeded = number === 1 && !data.blocked_until && data.offers.length === 0;
     const words = languages[locale];
     selectionTitle.textContent = words.choose;
     selectionNote.textContent = data.blocked_until
@@ -300,6 +451,23 @@ function loadOffers(number) {
     next.hidden = !data.has_next;
     confirm.hidden = true;
   });
+}
+
+async function chooseClub() {
+  offerRequestNeeded = false;
+  await loadOffers(1);
+  if (offerRequestNeeded && !selection.hidden) {
+    request("/api/v1/clubs/prepare", (data) => {
+      if (data.status === "preparing") {
+        selectionNote.hidden = false;
+        selectionNote.textContent = navMessages[locale].preparing;
+      } else if (data.status === "owned") {
+        setTimeout(loadHome, 0);
+      } else if (data.status === "available") {
+        setTimeout(() => loadOffers(1), 0);
+      }
+    }, {});
+  }
 }
 
 function renderDetails(selector, rows) {
@@ -379,6 +547,7 @@ function renderSquad(data) {
   }
   currentPlayer = null;
   showPanel(squadPanel);
+  setRoute("squad");
 }
 
 function loadSquad() {
@@ -408,6 +577,7 @@ function renderPlayer(player) {
   document.querySelector("#experience-title").textContent = words.experience;
   renderDetails("#player-experience", Object.entries(player.experience).map(([key, value]) => [key, percent(value, 4)]));
   showPanel(playerPanel);
+  setRoute("player", currentPlayer);
 }
 
 function loadPlayer(id) {
@@ -471,6 +641,7 @@ function renderCalendar(data) {
   calendarPrev.hidden = data.page <= 1;
   calendarNext.hidden = data.page >= data.pages;
   showPanel(calendarPanel);
+  setRoute("calendar", data.page);
 }
 
 function loadCalendar(page) {
@@ -507,10 +678,123 @@ function renderMatch(data) {
     empty.textContent = words.noMatch;
   }
   showPanel(matchPanel);
+  setRoute("match");
 }
 
 function loadMatch() {
   return request("/api/v1/match/next", renderMatch);
+}
+
+function sectionFrame(view) {
+  document.querySelector("#section-title").textContent = sectionTitle(view, locale);
+  sectionNote.textContent = "";
+  sectionDetails.hidden = true;
+  sectionActions.replaceChildren();
+  feedbackComment.hidden = true;
+  showPanel(sectionPanel);
+  setRoute(view);
+}
+
+function renderOverview(view, data, unavailable = false) {
+  sectionFrame(view);
+  const nav = navMessages[locale];
+  const rows = unavailable ? [] : overviewRows(view, data, locale).filter(([, value]) => value != null);
+  renderDetails("#section-details", rows);
+  sectionDetails.hidden = !rows.length;
+  sectionNote.textContent = unavailable ? nav.error : rows.length ? "" : nav.empty;
+  for (const target of relatedSections[view] ?? []) {
+    sectionActions.append(asLink(sectionTitle(target, locale), () => {
+      returnRoute = route;
+      goTo({view: target});
+    }));
+  }
+  if (view === "settings" && ownerId && !unavailable) {
+    const targetLocale = locale === "en" ? "ru" : "en";
+    sectionActions.append(asLink(targetLocale === "en" ? "Switch to English" : "Перейти на русский", () => {
+      sendCommand("settings.language", {desired: targetLocale}, ownerId, (result) => {
+        setLocale(result.locale);
+        setTimeout(() => loadSection("settings"), 0);
+      });
+    }));
+  }
+}
+
+function loadSection(view) {
+  if (!hasSection(view)) return;
+  if (view === "help") {
+    sectionFrame(view);
+    sectionNote.textContent = navMessages[locale].help;
+    sectionActions.append(asLink(sectionTitle("feedback", locale), () => {
+      returnRoute = route;
+      loadSection("feedback");
+    }));
+    return;
+  }
+  if (view === "feedback") {
+    sectionFrame(view);
+    sectionNote.textContent = navMessages[locale].feedbackIntro;
+    sectionActions.append(asLink(sectionTitle("feedback", locale), openFeedback));
+    return;
+  }
+  return request(
+    `/api/v1/game/${view}`, (data) => renderOverview(view, data), undefined,
+    () => renderOverview(view, {}, true),
+  );
+}
+
+function sendCommand(kind, params, ownershipId, done, rejected) {
+  const signature = JSON.stringify([kind, params, ownershipId]);
+  if (feedbackDraft?.signature !== signature) {
+    feedbackDraft = {signature, id: crypto.randomUUID()};
+  }
+  request("/api/v1/commands", (data) => {
+    feedbackDraft = null;
+    done(data.result);
+  }, {
+    kind, params, ownership_id: ownershipId, operation_id: feedbackDraft.id,
+  }, rejected);
+}
+
+function openFeedback() {
+  sendCommand("feedback.open", {}, null, (result) => {
+    feedbackId = result.response_id;
+    if (result.status === "answered") {
+      showFeedbackComment();
+      return;
+    }
+    sectionActions.replaceChildren();
+    feedbackReasons.forEach((reason, index) => {
+      sectionActions.append(asLink(navMessages[locale].reasons[index], () =>
+        sendCommand("feedback.answer", {response_id: feedbackId, reason_code: reason}, null, showFeedbackComment)));
+    });
+    sectionActions.append(
+      asLink(navMessages[locale].skip, () =>
+        sendCommand("feedback.skip", {response_id: feedbackId}, null, finishFeedback)),
+      asLink(navMessages[locale].feedbackOptOut, () =>
+        sendCommand("feedback.opt_out", {response_id: feedbackId}, null, () => finishFeedback("feedbackOptedOut"))),
+    );
+  }, () => {
+    feedbackDraft = null;
+    sectionNote.textContent = navMessages[locale].feedbackUnavailable;
+  });
+}
+
+function showFeedbackComment() {
+  sectionActions.replaceChildren();
+  sectionNote.textContent = navMessages[locale].feedbackNext;
+  document.querySelector("#feedback-label").textContent = navMessages[locale].feedbackComment;
+  document.querySelector("#feedback-send").textContent = navMessages[locale].send;
+  document.querySelector("#feedback-skip").textContent = navMessages[locale].skip;
+  feedbackComment.hidden = false;
+}
+
+function finishFeedback(key = "feedbackDone") {
+  const message = typeof key === "string" ? key : "feedbackDone";
+  feedbackComment.hidden = true;
+  feedbackText.value = "";
+  feedbackId = null;
+  sectionActions.replaceChildren();
+  sectionNote.textContent = navMessages[locale][message];
 }
 
 setLocale(locale);
@@ -519,35 +803,53 @@ if (launch) {
   telegram.expand();
   refresh.hidden = false;
   refresh.addEventListener("click", () => {
+    if (!connectionNotice.hidden && retryRead && !retryIsWrite) {
+      retryRead();
+      return;
+    }
     if (!playerPanel.hidden && currentPlayer) loadPlayer(currentPlayer);
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!matchPanel.hidden) loadMatch();
     else if (!selection.hidden) loadOffers(page);
-    else loadHome();
+    else if (!sectionPanel.hidden) {
+      if (route.view !== "feedback" || feedbackComment.hidden) loadSection(route.view);
+    } else loadHome();
   });
   openSquad.addEventListener("click", loadSquad);
   openMatch.addEventListener("click", loadMatch);
   matchBack.addEventListener("click", loadHome);
-  matchCalendar.addEventListener("click", () => loadCalendar(1));
+  matchCalendar.addEventListener("click", () => {
+    returnRoute = {view: "match"};
+    loadCalendar(1);
+  });
   openCalendar.addEventListener("click", () => loadCalendar(1));
-  calendarBack.addEventListener("click", loadHome);
+  calendarBack.addEventListener("click", goBack);
   calendarPrev.addEventListener("click", () => loadCalendar(calendarPage - 1));
   calendarNext.addEventListener("click", () => loadCalendar(calendarPage + 1));
   squadBack.addEventListener("click", loadHome);
   playerBack.addEventListener("click", loadSquad);
-  choose.addEventListener("click", () => loadOffers(1));
+  choose.addEventListener("click", chooseClub);
+  sectionBack.addEventListener("click", goBack);
+  entryHelp.addEventListener("click", () => loadSection("help"));
+  telegram.BackButton?.onClick(goBack);
+  document.querySelector("#feedback-send").addEventListener("click", () => {
+    if (feedbackId && feedbackText.value.trim()) {
+      sendCommand("feedback.comment", {response_id: feedbackId, text: feedbackText.value.trim()}, null, finishFeedback);
+    }
+  });
+  document.querySelector("#feedback-skip").addEventListener("click", () => {
+    if (feedbackId) sendCommand("feedback.comment.skip", {response_id: feedbackId}, null, finishFeedback);
+  });
   back.addEventListener("click", () => loadOffers(selected ? page : page - 1));
   next.addEventListener("click", () => loadOffers(page + 1));
   confirm.addEventListener("click", () => {
     if (selected) request("/api/v1/clubs/claim", renderHome, selected);
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && (notice.hidden === false || clubPanel.hidden === false)) {
-      loadHome();
-    }
+    if (document.visibilityState === "visible") loadHome({keep: true});
   });
-  loadHome();
+  loadHome({boot: true});
 } else {
   showNotice("outsideTelegram");
 }

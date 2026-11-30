@@ -34,14 +34,18 @@ python -m goaletto.miniapp \
 
 После запуска проверить страницу по HTTPS и ответ `401` на POST
 `/telegram/webhook` без секрета. Для @PoGoVoteBot выполнить `setWebhook`
-с URL `<HTTPS-адрес>/telegram/webhook`, тем же секретом, `allowed_updates=["message"]`
+с URL `<HTTPS-адрес>/telegram/webhook`, тем же секретом,
+`allowed_updates=["message","callback_query"]`
 и `drop_pending_updates=false`. Через `setChatMenuButton` назначить общую
 кнопку Goaletto с корневым HTTPS-адресом. Если личное меню администратора указывает
 на прежний URL Goaletto, вернуть ему наследуемую кнопку через
 `menu_button={"type":"default"}` с его `chat_id`.
 Проверить оба адреса через `getWebhookInfo` и `getChatMenuButton`.
-`/start` и обычные сообщения в личке получают ответ с кнопкой для разрешённых
-аккаунтов. В параметре `--public-url` и в Telegram должен использоваться один адрес.
+Штатные команды и inline-кнопки проходят через общий диспетчер Goaletto на
+той же тестовой базе. Для них можно назначить список через `setMyCommands`
+(область `all_private_chats`). Платёжный приём на тестовом боте выключен.
+Ссылки вида `https://t.me/PoGoVoteBot?start=app_calendar` дают кнопку в нужный
+раздел. Маппинг разделов использует проверяемый список. В параметре `--public-url` и в Telegram должен использоваться один адрес.
 
 Временный URL доступен, пока на Mac работают приложение и cloudflared.
 После смены адреса обновить оба параметра Telegram. Прежний webhook способен
@@ -80,6 +84,10 @@ python -m goaletto.miniapp \
 
 - `GET /api/v1/match/next` показывает ближайший матч в горизонте календаря.
   Начало и блокировка состава появляются только для назначенной встречи.
+- Переоткрытие и возврат из фона проверяют актуальное владение. Сохраняются
+  только идентификатор экрана и его контекст, привязанные к периоду владения.
+- Явный выбор клуба при пустом списке вызывает `POST /api/v1/clubs/prepare`.
+  Вызов использует общее задание резерва. Просмотр списка остаётся чтением.
 
 Порядок проверки подписи описан в
 [документации Telegram](https://core.telegram.org/bots/webapps#validating-data-received-via-the-web-app).

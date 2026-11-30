@@ -95,6 +95,9 @@ async def test_home_reads_current_club_without_an_action_receipt():
     last_action = row.ownership.last_game_action_at
     expires = row.ownership.expires_at
     result = await web.load_home(database, TESTER, now=NOW)
+    assert result["club"] is not None
+    assert result["club"]["kit_png"].startswith("iVBOR")
+    del result["club"]["kit_png"]
     assert result == {
         "locale": "en",
         "club": {
@@ -104,6 +107,8 @@ async def test_home_reads_current_club_without_an_action_receipt():
             "supporters": 2500,
             "stadium_capacity": 5000,
             "vip": False,
+            "flag": "",
+            "ownership_id": str(row.ownership.id),
         },
     }
     assert not row.added and not row.receipts
@@ -228,3 +233,47 @@ async def test_command_requires_signed_identity_and_same_origin(monkeypatch):
             "result": {"locale": "en"},
         }
         assert call.await_args.args[1] == TESTER
+
+
+async def test_test_bot_dispatches_native_command_and_preserves_deep_link():
+    from unittest.mock import AsyncMock
+
+    from goaletto.miniapp.chat import SECRET_HEADER, WEBHOOK_PATH, register_chat
+
+    now = datetime.now(UTC)
+    app = web.create_app(club_database(now), token=TOKEN, allowed_ids=frozenset({TESTER}))
+    bot = AsyncMock()
+    dispatcher = AsyncMock()
+    dispatcher.feed_update.return_value = None
+    register_chat(
+        app,
+        bot=bot,
+        dispatcher=dispatcher,
+        public_url="https://preview.example/",
+        secret="RiverKing_Test_Secret",
+        allowed_ids=frozenset({TESTER}),
+    )
+    payload = {
+        "update_id": 31,
+        "message": {
+            "message_id": 32,
+            "date": int(now.timestamp()),
+            "chat": {"type": "private", "id": TESTER},
+            "from": {"id": TESTER, "first_name": "Test", "is_bot": False},
+            "text": "/club",
+        },
+    }
+    headers = {SECRET_HEADER: "RiverKing_Test_Secret"}
+    async with TestClient(TestServer(app)) as client:
+        response = await client.post(WEBHOOK_PATH, json=payload, headers=headers)
+        assert response.status == 200
+        dispatcher.feed_update.assert_awaited_once()
+        bot.send_message.assert_not_awaited()
+        payload["message"]["text"] = "/start app_calendar"
+        response = await client.post(WEBHOOK_PATH, json=payload, headers=headers)
+        assert response.status == 200
+        dispatcher.feed_update.assert_awaited_once()
+        keyboard = bot.send_message.await_args.kwargs["reply_markup"]
+        assert (
+            keyboard.inline_keyboard[0][0].web_app.url == "https://preview.example/?view=calendar"
+        )

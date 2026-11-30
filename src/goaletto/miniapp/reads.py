@@ -254,10 +254,20 @@ async def load_form(
                 value = _document(
                     await history.get_club_seasons_page(session, actor, page or 1, record=False)
                 )
-            case "standings" if object_id is not None:
-                value = _document(
-                    await history.get_season_archive(session, actor, object_id, record=False)
-                )
+            case "standings":
+                if object_id is None:
+                    seasons = await history.get_club_seasons_page(session, actor, 1, record=False)
+                    object_id = seasons.entries[0].season_id if seasons.entries else None
+                if object_id is None:
+                    value = {"table": []}
+                else:
+                    archive = await history.get_season_archive(
+                        session, actor, object_id, record=False
+                    )
+                    value = _document(archive, "table")
+                    value["table"] = [
+                        {**_document(row), "points": row.points} for row in archive.table
+                    ]
             case "live-controls":
                 live_controls_screen = await live_commands.load_live_screen(
                     session, actor, record=False

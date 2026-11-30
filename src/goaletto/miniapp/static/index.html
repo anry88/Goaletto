@@ -7,6 +7,7 @@
     <title>Goaletto</title>
     <link rel="stylesheet" href="/app.css">
     <script defer src="https://telegram.org/js/telegram-web-app.js?65"></script>
+    <script defer src="/sections.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -16,8 +17,10 @@
         <button id="refresh" class="text-button" type="button" hidden>Обновить</button>
       </header>
 
+      <p id="connection-notice" role="status" hidden></p>
       <section class="club" aria-labelledby="club-name" hidden>
         <div class="club-header">
+          <img id="club-kit" width="72" height="72" alt="" hidden>
           <p id="tier" class="tier"></p>
           <h1 id="club-name"></h1>
           <p id="vip" class="vip" hidden>VIP</p>
@@ -41,12 +44,14 @@
           <button id="open-squad" class="action" type="button">Состав</button>
           <button id="open-calendar" class="action" type="button">Календарь</button>
         </nav>
+        <nav id="club-sections" class="section-grid" aria-label="Разделы клуба"></nav>
       </section>
 
       <section class="notice" aria-labelledby="notice-title">
         <h1 id="notice-title">Мой клуб</h1>
         <p id="status" role="status">Подключаемся к Telegram…</p>
         <button id="choose" class="action" type="button" hidden>Выбрать клуб</button>
+        <button id="entry-help" class="text-button" type="button" hidden></button>
         <noscript>Включите JavaScript и откройте Goaletto через тестового бота.</noscript>
       </section>
       <section class="selection" aria-labelledby="selection-title" hidden>
@@ -100,6 +105,21 @@
           <p id="match-lineup"></p>
         </article>
         <button id="match-calendar" class="text-button" type="button"></button>
+      </section>
+      <section id="section-panel" hidden>
+        <button id="section-back" class="text-button" type="button"></button>
+        <h1 id="section-title"></h1>
+        <p id="section-note"></p>
+        <dl id="section-details" class="player-details" hidden></dl>
+        <div id="section-actions" class="section-grid"></div>
+        <div id="feedback-comment" hidden>
+          <label id="feedback-label" for="feedback-text"></label>
+          <textarea id="feedback-text" maxlength="500" rows="4"></textarea>
+          <div class="selection-controls">
+            <button id="feedback-send" class="action" type="button"></button>
+            <button id="feedback-skip" class="text-button" type="button"></button>
+          </div>
+        </div>
       </section>
     </main>
   </body>

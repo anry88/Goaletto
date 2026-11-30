@@ -9,11 +9,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiogram import Bot
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
 from aiohttp import web
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
+from goaletto.bot.main import build_dispatcher
 from goaletto.config import Settings
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import DataProtection
@@ -78,7 +81,18 @@ def main() -> None:
     if public_url:
         logging.basicConfig(level=logging.INFO)
         register_chat(
-            app, bot=Bot(token), public_url=public_url + "/", secret=secret, allowed_ids=allowed_ids
+            app,
+            bot=Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML)),
+            public_url=public_url + "/",
+            secret=secret,
+            allowed_ids=allowed_ids,
+            dispatcher=build_dispatcher(
+                database,
+                game_enabled=True,
+                allowed_telegram_ids=allowed_ids,
+                internal_telegram_ids=allowed_ids,
+                payments_enabled=False,
+            ),
         )
 
     async def check_database(_: web.Application) -> None:

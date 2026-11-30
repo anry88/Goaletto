@@ -8,9 +8,9 @@ from sqlalchemy.dialects.postgresql import insert
 
 from goaletto.application.club_view import ClubCard, get_owned_club
 from goaletto.application.game_actions import Actor, PermissionDenied, allocation_lock
-from goaletto.application.onboarding import ClubOffer, claim_club, offers
+from goaletto.application.onboarding import ClubOffer, claim_club, ensure_entry_capacity, offers
 from goaletto.infrastructure.database import Database
-from goaletto.infrastructure.models import AnalyticsManager, Manager
+from goaletto.infrastructure.models import AnalyticsManager, Manager, OwnershipPeriod
 
 CLAIM_NAMESPACE = UUID("e7510fcb-905e-4ea0-b7b4-8d97e492faa3")
 
@@ -75,3 +75,24 @@ async def select_club(
             await claim_club(session, actor, club_id)
             card = await get_owned_club(session, actor, record=False)
         return card, manager.locale
+
+
+async def prepare_entry(database: Database, telegram_id: int, now: datetime) -> str:
+    """Queue the existing reserve job after an explicit entry request."""
+    async with database.transaction() as session:
+        await allocation_lock(session)
+        manager = await session.scalar(select(Manager).where(Manager.telegram_id == telegram_id))
+        if manager is not None:
+            if manager.bankruptcy_until is not None and manager.bankruptcy_until > now:
+                return "blocked"
+            owner = await session.scalar(
+                select(OwnershipPeriod.id).where(
+                    OwnershipPeriod.manager_id == manager.id,
+                    OwnershipPeriod.ended_at.is_(None),
+                    OwnershipPeriod.expires_at > now,
+                )
+            )
+            if owner is not None:
+                return "owned"
+        await ensure_entry_capacity(session, now)
+        return "available" if await offers(session) else "preparing"
