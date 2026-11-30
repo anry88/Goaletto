@@ -81,6 +81,10 @@ class NotReady(ValueError):
     """A predecessor, another worker's lock, or explicit pause prevents processing."""
 
 
+class MatchSquadUnavailable(ValueError):
+    """The saved squad cannot fill an eligible XI."""
+
+
 def job_refs(job: Job) -> tuple[UUID, UUID | None, int | None]:
     p = job.payload
     if (
@@ -291,13 +295,13 @@ async def team_snapshot(
         )
     ).all()
     if not 11 <= len(slots) <= 20 or [s.slot for s in slots] != list(range(1, len(slots) + 1)):
-        raise ValueError("Saved match squad must have XI and up to nine bench slots")
+        raise MatchSquadUnavailable("Saved match squad must have XI and up to nine bench slots")
     if len(players) > 25:
         raise ValueError("Club roster exceeds twenty-five players")
     by_id = {p.id: p for p in players}
     suspended = suspended.intersection(by_id)
     if not {s.person_id for s in slots}.issubset(by_id):
-        raise ValueError("Lineup contains a different roster")
+        raise MatchSquadUnavailable("Lineup contains a different roster")
     starters = [FieldSlot(s.person_id, s.position) for s in slots[:11]]
     bench = [s.person_id for s in slots[11:]]
     # Bring an existing unselected reserve into consideration for a suspension.
@@ -341,7 +345,7 @@ async def team_snapshot(
                 else None
             )
         if replacement is None:
-            raise ValueError("Not enough eligible players in the saved lineup")
+            raise MatchSquadUnavailable("Not enough eligible players in the saved lineup")
         bench.remove(replacement)
         bench.append(slot.player_id)
         starters[index] = FieldSlot(replacement, slot.position)

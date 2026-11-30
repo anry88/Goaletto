@@ -233,7 +233,9 @@ function setRoute(view, arg, params = {}) {
 
 function goBack() {
   if (busy) return;
-  if (developmentTrail.length) {
+  if (lineupPicker.open) {
+    lineupPicker.close();
+  } else if (developmentTrail.length) {
     goTo(developmentTrail.pop());
   } else if (returnRoute && route.view !== "player") {
     const target = returnRoute;
@@ -260,6 +262,9 @@ function setLocale(language) {
   openSquad.textContent = words.squad;
   squadBack.textContent = words.clubBack;
   playerBack.textContent = words.squadBack;
+  for (const id of ["squad-lineup", "match-edit-lineup"]) {
+    document.querySelector(`#${id}`).textContent = sectionTitle("lineup", locale);
+  }
   document.querySelector("#development-back").textContent = developmentWords[locale].back;
   openCalendar.textContent = words.calendar;
   calendarBack.textContent = words.clubBack;
@@ -279,7 +284,7 @@ function setLocale(language) {
 function showPanel(panel) {
   for (const section of [
     clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel,
-    sectionPanel, developmentPanel,
+    sectionPanel, developmentPanel, lineupPanel,
   ]) {
     section.hidden = section !== panel;
   }
@@ -317,7 +322,7 @@ async function request(path, render, payload, reject) {
   if (!payload) retryRead = () => request(path, render, undefined, reject);
   connectionError("");
   retryIsWrite = Boolean(payload);
-  const buttons = Array.from(document.querySelectorAll("main button"));
+  const buttons = Array.from(document.querySelectorAll("main button:not(:disabled)"));
   buttons.forEach((button) => { button.disabled = true; });
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), payload ? 20000 : 9000);
@@ -345,7 +350,7 @@ async function request(path, render, payload, reject) {
     }
     if (!response.ok) {
       if (reject && response.status < 500) {
-        reject(response.status);
+        reject(response.status, await response.json().catch(() => null));
         return;
       }
       throw new Error("Request failed");
@@ -413,6 +418,7 @@ function goTo(destination) {
   if (target.view === "calendar") return loadCalendar(target.arg);
   if (target.view === "match") return loadMatch();
   if (target.view === "player") return loadPlayer(target.arg);
+  if (target.view === "lineup") return loadLineup();
   if (isDevelopmentView(target.view)) return loadDevelopment(target);
   return loadSection(target.view);
 }
@@ -685,6 +691,7 @@ function renderMatch(data) {
   const words = languages[locale];
   document.querySelector("#match-title").textContent = words.nextMatch;
   const card = document.querySelector("#match-card");
+  document.querySelector("#match-edit-lineup").hidden = !data.match;
   const empty = document.querySelector("#match-empty");
   const match = data.match;
   card.hidden = !match;
@@ -793,7 +800,7 @@ function sendCommand(kind, params, ownershipId, done, rejected) {
   if (feedbackDraft?.signature !== signature) {
     feedbackDraft = {signature, id: crypto.randomUUID()};
   }
-  request("/api/v1/commands", (data) => {
+  return request("/api/v1/commands", (data) => {
     feedbackDraft = null;
     done(data.result);
   }, {
@@ -855,6 +862,7 @@ if (launch) {
     }
     if (!playerPanel.hidden && currentPlayer) loadPlayer(currentPlayer);
     else if (!developmentPanel.hidden) loadDevelopment(route);
+    else if (!lineupPanel.hidden) loadLineup();
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!matchPanel.hidden) loadMatch();
@@ -864,6 +872,9 @@ if (launch) {
     } else loadHome();
   });
   openSquad.addEventListener("click", loadSquad);
+  for (const id of ["squad-lineup", "match-edit-lineup"]) {
+    document.querySelector(`#${id}`).addEventListener("click", () => openDevelopment({view: "lineup"}));
+  }
   openMatch.addEventListener("click", loadMatch);
   matchBack.addEventListener("click", loadHome);
   matchCalendar.addEventListener("click", () => {
@@ -877,6 +888,7 @@ if (launch) {
   squadBack.addEventListener("click", loadHome);
   playerBack.addEventListener("click", goBack);
   document.querySelector("#development-back").addEventListener("click", goBack);
+  document.querySelector("#lineup-back").addEventListener("click", goBack);
   choose.addEventListener("click", chooseClub);
   sectionBack.addEventListener("click", goBack);
   entryHelp.addEventListener("click", () => loadSection("help"));

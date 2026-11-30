@@ -23,6 +23,7 @@ from goaletto.application.game_actions import Actor, PermissionDenied, owned_clu
 from goaletto.application.lineup import LineupLocked, LineupStale
 from goaletto.application.live_commands import CommandUnavailable
 from goaletto.application.onboarding import ClubUnavailable
+from goaletto.domain.lineup import LineupInvalid
 from goaletto.domain.nationalities import flag
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import Manager
@@ -357,6 +358,12 @@ def create_app(
             return error("stale_version", 409)
         except (LineupLocked, CommandUnavailable):
             return error("deadline_or_window", 409)
+        except LineupInvalid as exc:
+            return web.json_response(
+                {"error": "command_unavailable", "reason": exc.code},
+                status=409,
+                headers=RESPONSE_HEADERS,
+            )
         except (PermissionDenied, PermissionError):
             return error("command_denied", 403)
         except ValueError:
@@ -410,6 +417,7 @@ def create_app(
             "/app.js": ("app.js", "text/javascript"),
             "/sections.js": ("sections.js", "text/javascript"),
             "/development.js": ("development.js", "text/javascript"),
+            "/lineup.js": ("lineup.js", "text/javascript"),
             "/app.css": ("app.css", "text/css"),
         }[path]
         return web.Response(
@@ -424,6 +432,7 @@ def create_app(
     app.router.add_get("/app.js", assets)
     app.router.add_get("/sections.js", assets)
     app.router.add_get("/development.js", assets)
+    app.router.add_get("/lineup.js", assets)
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)

@@ -5,6 +5,8 @@ from uuid import UUID
 
 from goaletto.domain.match_types import POSITIONS, Mentality, Tactic
 
+MAX_BENCH_PLAYERS = 9
+
 FORMATION_SHAPES: dict[str, tuple[int, int, int]] = {
     "3-4-3": (3, 4, 3),
     "3-5-2": (3, 5, 2),
@@ -122,7 +124,7 @@ def validate_lineup(
         raise LineupInvalid("count", "Invalid starter pick")
     if any(not isinstance(p, UUID) for p in bench):
         raise LineupInvalid("count", "Invalid bench identity")
-    if len(bench) > 9:
+    if len(bench) > MAX_BENCH_PLAYERS:
         raise LineupInvalid("count", "The bench holds at most nine players")
 
     eligible = {p.person_id: p for p in roster if p.status != "retired"}

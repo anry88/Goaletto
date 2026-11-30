@@ -94,14 +94,6 @@ function overviewRows(key, d, locale) {
   const money = (value) => value == null ? "—" : n.format(value);
   const when = (value) => value ? new Date(value).toLocaleString(locale, {dateStyle: "medium", timeStyle: "short"}) : "—";
   switch (key) {
-    case "lineup": {
-      const players = d.starters ?? [];
-      return [
-        [l.formation, d.formation],
-        [l.captain, players.find((player) => player.person_id === d.captain_id)?.name],
-        ...players.map((player) => [player.name, player.slot_position]),
-      ];
-    }
     case "training":
       return [[l.nextPlan, d.plan ? when(d.plan.due_at) : l.noPlan]];
     case "market":

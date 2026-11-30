@@ -403,6 +403,168 @@ h1 {
   font-weight: 650;
 }
 
+.lineup-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.lineup-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.lineup-settings label:first-child {
+  grid-column: 1 / -1;
+}
+
+.lineup-field {
+  display: grid;
+  gap: 0.3rem;
+  margin-block: 0.3rem;
+  font-weight: 650;
+}
+
+.lineup-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.35rem;
+  color: var(--ink);
+  background: var(--light);
+  font: inherit;
+}
+
+.lineup-pitch {
+  display: grid;
+  gap: 0.6rem;
+  margin-block: 0.8rem;
+  padding: 0.65rem 0.4rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.6rem;
+  background: repeating-linear-gradient(#365044 0 14%, #3d594a 14% 28%);
+}
+
+.lineup-pitch-row {
+  display: flex;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.lineup-slot {
+  display: grid;
+  flex: 0 1 6.25rem;
+  min-width: 0;
+  gap: 0.2rem;
+  align-content: center;
+  min-height: 57px;
+  padding: 0.25rem;
+  border: 1px solid transparent;
+  border-radius: 0.35rem;
+  color: var(--moss);
+  background: var(--light);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.lineup-slot:focus-visible {
+  outline: 2px solid var(--light);
+  outline-offset: 2px;
+}
+
+.lineup-slot strong {
+  overflow: hidden;
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lineup-slot small {
+  font-size: 0.65rem;
+}
+
+.lineup-role {
+  font-size: 0.74rem;
+  font-weight: 750;
+}
+
+.lineup-unavailable {
+  border-color: var(--burgundy);
+  color: var(--burgundy);
+}
+
+#lineup-panel details {
+  margin-block: 0.65rem;
+  padding: 0.6rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.35rem;
+}
+
+#lineup-panel summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+
+#lineup-panel details .offer,
+#lineup-choices .offer {
+  margin-top: 0.4rem;
+}
+
+.lineup-player-row {
+  padding: 0.5rem 0;
+}
+
+.lineup-save {
+  width: 100%;
+  margin-top: 0.6rem;
+}
+
+.lineup-save:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+#lineup-notice {
+  padding: 0.65rem;
+  border-left: 3px solid var(--moss);
+  background: var(--light);
+}
+
+#lineup-picker {
+  box-sizing: border-box;
+  width: min(34rem, calc(100% - 1.5rem));
+  max-height: 80vh;
+  padding: 0.8rem;
+  border: 1px solid var(--moss);
+  border-radius: 0.6rem;
+  color: var(--ink);
+  background: var(--light);
+}
+
+#lineup-picker::backdrop {
+  background: rgb(15 29 23 / 70%);
+}
+
+#lineup-picker header {
+  position: sticky;
+  top: -0.8rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block: 0.35rem;
+  background: var(--light);
+}
+
+#lineup-picker h2 {
+  margin: 0;
+}
+
 #development-pages {
   flex-wrap: wrap;
 }

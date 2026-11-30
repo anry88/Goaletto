@@ -29,6 +29,7 @@ from goaletto.infrastructure.models import (
     ClubLineup,
     Fixture,
     LineupSlot,
+    Match,
     OwnershipPeriod,
     Person,
     Player,
@@ -79,6 +80,13 @@ class SquadMember:
 
 
 @dataclass(frozen=True)
+class SavedLineupTemplate:
+    starters: tuple[StarterPick, ...]
+    bench: tuple[UUID, ...]
+    captain_id: UUID | None
+
+
+@dataclass(frozen=True)
 class LineupData:
     club_id: UUID
     club_name: str
@@ -96,6 +104,11 @@ class LineupData:
     allowed_tactics: tuple[str, ...] = ()
     discipline_competition: str | None = None
     emergency_goalkeeper: bool = False
+    saved_template: SavedLineupTemplate | None = None
+    automatic_preview: bool = False
+    preview_unavailable: bool = False
+    instruction_limit: int | None = None
+    awaiting_lineup_lock: bool = False
 
 
 @dataclass(frozen=True)
@@ -232,11 +245,11 @@ async def _latest_captain(session: AsyncSession, club_id: UUID) -> UUID | None:
         return None
 
 
-async def load_lineup(session: AsyncSession, actor: Actor) -> LineupData:
+async def load_lineup(session: AsyncSession, actor: Actor, *, editor: bool = False) -> LineupData:
     """Read the current editor state. No analytics side effects; open_lineup extends."""
     await allocation_lock(session)
     ownership, club = await owned_club(session, actor)
-    return await _assemble(session, actor, ownership, club)
+    return await _assemble(session, actor, ownership, club, editor=editor)
 
 
 async def open_lineup(session: AsyncSession, actor: Actor) -> LineupData:
@@ -255,7 +268,12 @@ async def open_lineup(session: AsyncSession, actor: Actor) -> LineupData:
 
 
 async def _assemble(
-    session: AsyncSession, actor: Actor, ownership: OwnershipPeriod, club: Club
+    session: AsyncSession,
+    actor: Actor,
+    ownership: OwnershipPeriod,
+    club: Club,
+    *,
+    editor: bool = False,
 ) -> LineupData:
     lineup = await session.scalar(
         select(ClubLineup).where(ClubLineup.club_id == club.id).with_for_update()
@@ -267,6 +285,7 @@ async def _assemble(
             select(LineupSlot).where(LineupSlot.club_id == club.id).order_by(LineupSlot.slot)
         )
     ).all()
+    saved_slots = slots
     players, persons = await _club_squad(session, club.id, actor.at)
     upcoming = await _locked_fixture(session, club.id, actor.at) or await _next_fixture(
         session, club.id
@@ -287,24 +306,31 @@ async def _assemble(
         for s in slots
         if s.slot <= 11 and (p := roster.get(s.person_id)) is not None
     )
+    preview_unavailable = False
     if (suspended or injured_starters or restore_keeper) and upcoming is not None:
-        from goaletto.application.match_runtime import team_snapshot
+        from goaletto.application.match_runtime import MatchSquadUnavailable, team_snapshot
 
-        preview = await team_snapshot(
-            session, club, upcoming.scheduled_start_at, suspended=suspended, form_at=actor.at
-        )
-        slots = [
-            LineupSlot(club_id=club.id, slot=i, person_id=s.player_id, position=s.position)
-            for i, s in enumerate(preview.lineup, 1)
-        ] + [
-            LineupSlot(
-                club_id=club.id,
-                slot=i,
-                person_id=pid,
-                position=next(p.position for p in players if p.person_id == pid),
+        try:
+            preview = await team_snapshot(
+                session, club, upcoming.scheduled_start_at, suspended=suspended, form_at=actor.at
             )
-            for i, pid in enumerate(preview.bench, 12)
-        ]
+        except MatchSquadUnavailable:
+            if not editor:
+                raise
+            preview_unavailable = True
+        else:
+            slots = [
+                LineupSlot(club_id=club.id, slot=i, person_id=s.player_id, position=s.position)
+                for i, s in enumerate(preview.lineup, 1)
+            ] + [
+                LineupSlot(
+                    club_id=club.id,
+                    slot=i,
+                    person_id=pid,
+                    position=next(p.position for p in players if p.person_id == pid),
+                )
+                for i, pid in enumerate(preview.bench, 12)
+            ]
     by_player = {p.person_id: p for p in players}
     from goaletto.application.recovery import energy_status
 
@@ -368,10 +394,26 @@ async def _assemble(
     coach = await coach_snapshot(session, club.id)
     tactics = lineup.tactics if isinstance(lineup.tactics, dict) else {}
     captain = await _latest_captain(session, club.id)
+    saved_template = (
+        SavedLineupTemplate(
+            tuple(StarterPick(s.person_id, s.position) for s in saved_slots if s.slot <= 11),
+            tuple(s.person_id for s in saved_slots if s.slot > 11),
+            captain,
+        )
+        if editor
+        else None
+    )
     if captain is not None and captain not in {m.person_id for m in starters}:
         captain = starters[0].person_id if starters else None
     lock_at = upcoming.lineup_lock_at if upcoming is not None else None
     locked = lock_at is not None and lock_at <= actor.at
+    awaiting_lineup_lock = (
+        editor
+        and locked
+        and upcoming is not None
+        and upcoming.status == "scheduled"
+        and await session.scalar(select(Match.id).where(Match.fixture_id == upcoming.id)) is None
+    )
     return LineupData(
         club_id=club.id,
         club_name=club.name,
@@ -393,6 +435,13 @@ async def _assemble(
         allowed_tactics=tuple(t.value for t in coach.abilities.tactics),
         discipline_competition=upcoming.competition if scope is not None and upcoming else None,
         emergency_goalkeeper=emergency_goalkeeper,
+        saved_template=saved_template,
+        automatic_preview=editor
+        and [(s.person_id, s.position) for s in slots]
+        != [(s.person_id, s.position) for s in saved_slots],
+        preview_unavailable=preview_unavailable,
+        instruction_limit=coach.abilities.instruction_changes if editor else None,
+        awaiting_lineup_lock=awaiting_lineup_lock,
     )
 
 

@@ -44,7 +44,7 @@ from goaletto.application import (
 )
 from goaletto.application.game_actions import Actor, PermissionDenied, allocation_lock, owned_club
 from goaletto.config import Settings
-from goaletto.domain.lineup import StarterPick
+from goaletto.domain.lineup import MAX_BENCH_PLAYERS, StarterPick
 from goaletto.domain.training import Focus, Intensity
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import AnalyticsManager, Manager, MiniAppCommandReceipt
@@ -77,7 +77,7 @@ class LineupParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     starters: list[StarterPick] = Field(min_length=11, max_length=11)
-    bench: list[UUID] = Field(max_length=12)
+    bench: list[UUID] = Field(max_length=MAX_BENCH_PLAYERS)
     formation: ShortText
     captain_id: UUID
     tactic: ShortText

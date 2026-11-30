@@ -277,7 +277,17 @@ async def test_lineup_previews_replacement_and_rejects_stale_banned_pick(session
         scope = await tournament_scope(session, fixture)
         session.add(PlayerDiscipline(scope=scope, person_id=target, bans=1, yellows=1))
         await session.flush()
-        data = await load_lineup(session, actor)
+        data = await load_lineup(session, actor, editor=True)
+        assert data.automatic_preview and data.saved_template is not None
+        assert target in {pick.person_id for pick in data.saved_template.starters}
+        assert (
+            await session.scalar(
+                select(LineupSlot.person_id).where(
+                    LineupSlot.club_id == club_id, LineupSlot.slot == 2
+                )
+            )
+            == target
+        )
         assert target not in {p.person_id for p in (*data.starters, *data.bench)}
         member = next(p for p in data.reserves if p.person_id == target)
         assert member.suspended and member.tournament_yellows == 1

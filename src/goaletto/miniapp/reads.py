@@ -25,8 +25,22 @@ from goaletto.application import (
     training_reports,
 )
 from goaletto.application.game_actions import PermissionDenied, owned_club
+from goaletto.domain.lineup import (
+    ATT_POSITIONS,
+    DEF_POSITIONS,
+    FORMATION_SLOTS,
+    MAX_BENCH_PLAYERS,
+    MID_POSITIONS,
+)
+from goaletto.domain.match_types import Instruction, Mentality
 from goaletto.infrastructure.database import Database
-from goaletto.infrastructure.models import PaySupportRequest, StarOrder, StarPayment, TrainingPlan
+from goaletto.infrastructure.models import (
+    Manager,
+    PaySupportRequest,
+    StarOrder,
+    StarPayment,
+    TrainingPlan,
+)
 from goaletto.miniapp.auth import read_actor
 from goaletto.miniapp.commands import JSON_VALUE
 from goaletto.miniapp.squad import match_portrait
@@ -77,7 +91,22 @@ async def load_form(
         actor = await read_actor(session, telegram_id, now)
         match resource:
             case "lineup":
-                value = _document(await lineup.load_lineup(session, actor))
+                editor = await lineup.load_lineup(session, actor, editor=True)
+                manager = await session.get(Manager, actor.manager_id)
+                value = {
+                    **_document(editor),
+                    "formations": FORMATION_SLOTS,
+                    "position_rows": (
+                        sorted(ATT_POSITIONS),
+                        sorted(MID_POSITIONS),
+                        sorted(DEF_POSITIONS),
+                        ["GK"],
+                    ),
+                    "bench_limit": MAX_BENCH_PLAYERS,
+                    "allowed_mentalities": tuple(Mentality),
+                    "live_instructions": tuple(Instruction),
+                    "timezone_name": manager.timezone_name if manager else "UTC",
+                }
             case "training":
                 requested = datetime.combine(day, time.min, tzinfo=UTC) if day else None
                 training_screen = await training.load_training(
