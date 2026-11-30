@@ -144,7 +144,7 @@ async def test_horizon_parallel_pinning_preferences_dst_and_conditional_slots(se
 
 
 async def test_cycle_finances_partial_opening_and_four_day_salary_no_duplicate(sessions):
-    result, actor, club = await setup(sessions)
+    _, actor, club = await setup(sessions)
     async with sessions.begin() as session:
         job = await session.scalar(
             select(Job).where(
@@ -157,12 +157,18 @@ async def test_cycle_finances_partial_opening_and_four_day_salary_no_duplicate(s
                 await session.scalars(select(SalaryContract).where(SalaryContract.club_id == club))
             ).all()
         )
-        assert len(contracts) == 21
+        active = [contract for contract in contracts if contract.ended_at is None]
+        closed = [contract for contract in contracts if contract.ended_at is not None]
+        assert len(active) == len(closed) == 21
+        assert all(contract.started_at == actor.at for contract in active)
+        assert all(contract.ended_at == actor.at for contract in closed)
         assert all(c.policy_version == "economy-cycle-v2" for c in contracts)
         await cycle_finances(session, job, job.due_at)
         receipt = await session.scalar(select(FinanceCycle).where(FinanceCycle.club_id == club))
-        assert all(row["period_seconds"] == 345600 for row in receipt.snapshot["contracts"])
-        assert all(row["seconds"] == 36 * 3600 for row in receipt.snapshot["contracts"])
+        accrued = receipt.snapshot["contracts"]
+        assert sorted(row["id"] for row in accrued) == sorted(str(c.id) for c in active)
+        assert all(row["period_seconds"] == 345600 for row in accrued)
+        assert all(row["seconds"] == 36 * 3600 for row in accrued)
         before = await session.scalar(select(func.count()).select_from(LedgerEntry))
         await cycle_finances(session, job, job.due_at)
         assert await session.scalar(select(func.count()).select_from(LedgerEntry)) == before
