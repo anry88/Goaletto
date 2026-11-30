@@ -1,0 +1,175 @@
+{
+  "uid": "goaletto-miniapp",
+  "title": "Goaletto · Mini App",
+  "description": "Принятые команды Mini App по сохранённым квитанциям. Окно вверху задаёт период подсчёта.",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "tags": [
+    "goaletto",
+    "miniapp"
+  ],
+  "timezone": "utc",
+  "refresh": "30s",
+  "time": {
+    "from": "now-1d",
+    "to": "now"
+  },
+  "timepicker": {
+    "hidden": true
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "window",
+        "label": "Период подсчёта",
+        "type": "custom",
+        "query": "24 часа : 1d,7 дней : 7d,30 дней : 30d",
+        "current": {
+          "text": "24 часа",
+          "value": "1d"
+        },
+        "options": [
+          {
+            "text": "24 часа",
+            "value": "1d",
+            "selected": true
+          },
+          {
+            "text": "7 дней",
+            "value": "7d",
+            "selected": false
+          },
+          {
+            "text": "30 дней",
+            "value": "30d",
+            "selected": false
+          }
+        ]
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Игроки и источники",
+      "type": "link",
+      "url": "/d/goaletto-audience",
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Принятые команды Mini App · всего",
+      "type": "stat",
+      "description": "Одна принятая операция — одна квитанция.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "goaletto-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "goaletto-vm"
+          },
+          "expr": "sum(goaletto_miniapp_commands_accepted{job=\"goaletto-worker\",window=\"$window\"} and on(job,instance) (goaletto_db_snapshot_success == 1) and on(job,instance) (time()-goaletto_db_snapshot_timestamp_seconds < 120))",
+          "legendFormat": "Принято",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "Нет свежих данных",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Принятые команды по типам",
+      "type": "bargauge",
+      "description": "Показаны типы команд с ненулевым количеством за выбранное окно. Для матча отдельно видны замена, тактика, настрой и указания.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "goaletto-vm"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 13
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "goaletto-vm"
+          },
+          "expr": "sort_desc(sum by(kind) (goaletto_miniapp_commands_accepted{job=\"goaletto-worker\",window=\"$window\"} and on(job,instance) (goaletto_db_snapshot_success == 1) and on(job,instance) (time()-goaletto_db_snapshot_timestamp_seconds < 120)) > 0)",
+          "legendFormat": "{{kind}}",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "Нет наблюдений за выбранный период",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": false,
+        "valueMode": "color",
+        "minVizHeight": 24
+      }
+    }
+  ]
+}

@@ -203,7 +203,12 @@ async def test_disabled_metrics_does_not_bind_any_listener(monkeypatch):
 def test_grafana_queries_only_victoriametrics_and_marks_snapshot_semantics():
     root = Path(__file__).resolve().parents[2]
     files = list((root / "deploy/grafana/dashboards").glob("*.json"))
-    assert len(files) == 3
+    assert {path.name for path in files} == {
+        "journey.json",
+        "miniapp.json",
+        "operations.json",
+        "runtime.json",
+    }
     for path in files:
         dashboard = json.loads(path.read_text())
         for panel in dashboard["panels"]:
@@ -211,7 +216,10 @@ def test_grafana_queries_only_victoriametrics_and_marks_snapshot_semantics():
                 assert query["datasource"] == {"type": "prometheus", "uid": "goaletto-vm"}
                 assert "rawSql" not in query
                 assert "SELECT " not in query["expr"]
-                if "goaletto_analytics_" in query["expr"]:
+                if any(
+                    metric in query["expr"]
+                    for metric in ("goaletto_analytics_", "goaletto_miniapp_commands_accepted")
+                ):
                     assert "goaletto_db_snapshot_success" in query["expr"]
                     assert "time()-goaletto_db_snapshot_timestamp_seconds" in query["expr"]
     journey = json.loads((root / "deploy/grafana/dashboards/journey.json").read_text())

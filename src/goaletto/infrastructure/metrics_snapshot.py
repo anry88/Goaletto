@@ -12,6 +12,7 @@ from sqlalchemy import text
 from goaletto.application.analytics import Reason, Surface
 from goaletto.infrastructure.audience import audience_families
 from goaletto.infrastructure.database import Database
+from goaletto.infrastructure.miniapp_command_metrics import miniapp_command_family
 
 WINDOWS = (1, 7, 30)
 JOB_KINDS = frozenset(
@@ -225,6 +226,7 @@ async def collect_snapshot(database: Database, at: datetime) -> tuple[Metric, ..
     async with database.read_transaction() as session:
         await session.execute(text("SET LOCAL statement_timeout = '2000ms'"))
         families.extend(await audience_families(session, at))
+        families.append(await miniapp_command_family(session, at))
         queues = GaugeMetricFamily(
             "goaletto_queue_items",
             "Durable queue state; due/oldest apply only to pending items.",
