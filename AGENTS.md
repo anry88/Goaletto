@@ -118,8 +118,9 @@
 - Read README.md, docs/game-rules.md and the relevant docs before changing behavior.
 - User instructions override older GDD examples. Current rules are in the root GDD v2,
   docs/game-rules.md and docs/match-clock.md; docs/reference/original-gdd-v1.md is archival.
-- Python only for application code. No JavaScript, Mini App, public frontend or new
-  web API unless the user explicitly changes that scope.
+- Keep server-side game logic in Python. The 2026-11-03 Mini App scope (GOA-126)
+  permits a Telegram web client and its required HTTP interface. The 2026-11-30
+  request starts development with RiverKing Test.
 - Keep domain simulation pure: no aiogram, SQLAlchemy, network calls, wall-clock reads
   or unseeded random generators in domain modules.
 - Match ticks are 60 seconds. Regulation: 30 ticks, 3 game minutes each, 3-minute
