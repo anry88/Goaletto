@@ -2,8 +2,13 @@
 
 import argparse
 import asyncio
+import logging
+import re
+from os import environ
 from pathlib import Path
+from urllib.parse import urlsplit
 
+from aiogram import Bot
 from aiohttp import web
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
@@ -12,6 +17,7 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from goaletto.config import Settings
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import DataProtection
+from goaletto.miniapp.chat import register_chat
 from goaletto.miniapp.web import create_app
 
 RIVERKING_TEST_BOT_ID = "7216791126"
@@ -21,6 +27,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--riverking-config", required=True, type=Path)
     parser.add_argument("--port", default=18766, type=int)
+    parser.add_argument("--public-url", help="HTTPS origin for the test bot's chat buttons")
     args = parser.parse_args()
     try:
         config = dict(
@@ -51,8 +58,27 @@ def main() -> None:
         parser.error("Mini App preview requires the local Goaletto development database")
 
     database = Database(settings)
-    # The RiverKing Test admin is the only account enabled for this preview.
-    app = create_app(database, token=token, allowed_ids=frozenset({admin}))
+    allowed_ids = settings.allowed_telegram_ids | {admin}
+    app = create_app(database, token=token, allowed_ids=allowed_ids)
+    if args.public_url:
+        public_url = args.public_url.rstrip("/")
+        origin = urlsplit(public_url)
+        if (
+            origin.scheme != "https"
+            or not origin.hostname
+            or origin.username is not None
+            or origin.path
+            or origin.query
+            or origin.fragment
+        ):
+            parser.error("--public-url must be an HTTPS origin")
+        secret = environ.get("GOALETTO_MINIAPP_WEBHOOK_SECRET", "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", secret):
+            parser.error("Set GOALETTO_MINIAPP_WEBHOOK_SECRET to a strong Telegram webhook secret")
+        logging.basicConfig(level=logging.INFO)
+        register_chat(
+            app, bot=Bot(token), public_url=public_url + "/", secret=secret, allowed_ids=allowed_ids
+        )
 
     async def check_database(_: web.Application) -> None:
         try:

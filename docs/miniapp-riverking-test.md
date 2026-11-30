@@ -9,22 +9,41 @@
 ## Локальный запуск
 
 Запустить из Goaletto с существующей локальной базой `goaletto` и применёнными
-миграциями. Порт приложения задан отдельно от RiverKing.
+миграциями. Поднять HTTPS-туннель на отдельный порт Mini App.
 
 ```sh
-python -m goaletto.miniapp \
-  --riverking-config "$HOME/Documents/Backups/RiverKing Test/config.properties"
 cloudflared tunnel --url http://127.0.0.1:18766 --protocol http2 --no-autoupdate
 ```
 
-Приложение берёт из конфигурации RiverKing Test токен и `ADMIN_TG_ID`
-закрытого теста. Оно принимает только токен указанного тестового бота и
-локальную базу Goaletto в режиме development без production seal.
-Для личного чата администратора можно назначить HTTPS-адрес туннеля через
-`setChatMenuButton` с этим `chat_id`; восстановление наследуемого меню
-использует `menu_button={"type":"default"}` с тем же ID. URL временного туннеля
-действует, пока на Mac запущены приложение и cloudflared. Использовать
-`getChatMenuButton` с ID этого чата для проверки назначения.
+Сохранить свежий webhook-секрет в закрытом файле вне репозитория и передать его
+в `GOALETTO_MINIAPP_WEBHOOK_SECRET`. Запустить приложение с адресом,
+который выдал cloudflared.
+
+```sh
+python -m goaletto.miniapp \
+  --riverking-config "$HOME/Documents/Backups/RiverKing Test/config.properties" \
+  --public-url "$GOALETTO_MINIAPP_PUBLIC_URL"
+```
+
+Приложение читает токен RiverKing Test и `ADMIN_TG_ID` из конфига. Доступ есть
+у администратора RiverKing Test и тестовых аккаунтов из `GOALETTO_ALLOWED_TELEGRAM_IDS`.
+Приложение принимает только токен указанного тестового бота и локальную
+базу Goaletto в режиме development без production seal.
+
+После запуска проверить страницу по HTTPS и ответ `401` на POST
+`/telegram/webhook` без секрета. Для @PoGoVoteBot выполнить `setWebhook`
+с URL `<HTTPS-адрес>/telegram/webhook`, тем же секретом, `allowed_updates=["message"]`
+и `drop_pending_updates=false`. Через `setChatMenuButton` назначить общую
+кнопку Goaletto с корневым HTTPS-адресом. Если личное меню администратора указывает
+на прежний URL Goaletto, вернуть ему наследуемую кнопку через
+`menu_button={"type":"default"}` с его `chat_id`.
+Проверить оба адреса через `getWebhookInfo` и `getChatMenuButton`.
+`/start` и обычные сообщения в личке получают ответ с кнопкой для разрешённых
+аккаунтов. В параметре `--public-url` и в Telegram должен использоваться один адрес.
+
+Временный URL доступен, пока на Mac работают приложение и cloudflared.
+После смены адреса обновить оба параметра Telegram. Прежний webhook способен
+удерживать входящие сообщения в очереди, даже когда новый сайт уже доступен.
 
 ## Контракт чтения
 

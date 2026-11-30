@@ -106,7 +106,7 @@ def create_app(database: Database, *, token: str, allowed_ids: frozenset[int]) -
             headers=RESPONSE_HEADERS,
         )
 
-    app = web.Application(client_max_size=4096)
+    app = web.Application(client_max_size=128 * 1024)
     app.router.add_get("/", assets)
     app.router.add_get("/app.js", assets)
     app.router.add_get("/app.css", assets)

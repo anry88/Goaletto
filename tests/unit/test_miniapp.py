@@ -135,3 +135,53 @@ async def test_http_home_requires_signed_allowlisted_identity_and_serves_assets(
         assert "Access-Control-Allow-Origin" not in response.headers
         assert (await response.json())["club"]["name"] == "<Аврора>"
         assert (await client.post("/api/v1/home", headers=authorized)).status == 405
+
+
+@pytest.mark.parametrize(
+    "chat_type,sender_id,expected",
+    [("private", TESTER, "launch"), ("private", TESTER + 1, "denied"), ("group", TESTER, None)],
+)
+async def test_test_bot_webhook_accepts_telegram_and_handles_private_messages(
+    chat_type, sender_id, expected
+):
+    from unittest.mock import AsyncMock
+
+    from goaletto.miniapp.chat import SECRET_HEADER, WEBHOOK_PATH, register_chat
+
+    now = datetime.now(UTC)
+    app = web.create_app(club_database(now), token=TOKEN, allowed_ids=frozenset({TESTER}))
+    bot = AsyncMock()
+    secret = "RiverKing_Test_Secret"
+    public_url = "https://preview.example/"
+    register_chat(
+        app, bot=bot, public_url=public_url, secret=secret, allowed_ids=frozenset({TESTER})
+    )
+    payload = {
+        "update_id": 30,
+        "message": {
+            "message_id": 31,
+            "date": int(now.timestamp()),
+            "chat": {"type": chat_type, "id": sender_id},
+            "from": {"id": sender_id, "first_name": "Test", "is_bot": False},
+            "text": "/start",
+        },
+    }
+    async with TestClient(TestServer(app)) as client:
+        response = await client.post(WEBHOOK_PATH, json=payload)
+        assert response.status == 401
+        bot.send_message.assert_not_called()
+        response = await client.post(WEBHOOK_PATH, json=payload, headers={SECRET_HEADER: secret})
+        assert response.status == 200
+        if expected is None:
+            bot.send_message.assert_not_called()
+        else:
+            bot.send_message.assert_awaited_once()
+            arguments = bot.send_message.await_args.kwargs
+            assert arguments["chat_id"] == sender_id
+            markup = arguments["reply_markup"]
+            if expected == "launch":
+                assert markup.inline_keyboard[0][0].web_app.url == public_url
+            else:
+                assert markup is None
+                assert "доступа" in arguments["text"]
+    bot.session.close.assert_awaited_once()
