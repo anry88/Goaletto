@@ -151,6 +151,19 @@ async def test_http_home_requires_signed_allowlisted_identity_and_serves_assets(
         assert (await client.post("/api/v1/home", headers=authorized)).status == 405
 
 
+async def test_public_miniapp_requires_signed_launch_without_tester_allowlist():
+    now = datetime.now(UTC)
+    database = club_database(now)
+    app = web.create_app(database, token=TOKEN, allowed_ids=None)
+    async with TestClient(TestServer(app)) as client:
+        assert (await client.get("/api/v1/home")).status == 401
+        assert database.opens == 0
+        authorized = {"Authorization": signed_launch(signed_at=now)}
+        response = await client.get("/api/v1/home", headers=authorized)
+        assert response.status == 200
+        assert (await response.json())["club"]["name"] == "<Аврора>"
+
+
 @pytest.mark.parametrize(
     "chat_type,sender_id,expected",
     [("private", TESTER, "launch"), ("private", TESTER + 1, "denied"), ("group", TESTER, None)],

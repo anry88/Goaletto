@@ -1,4 +1,4 @@
-"""Same-origin Goaletto Mini App preview."""
+"""Same-origin Goaletto Mini App."""
 
 import asyncio
 import logging
@@ -119,13 +119,13 @@ def create_app(
     database: Database,
     *,
     token: str,
-    allowed_ids: frozenset[int],
+    allowed_ids: frozenset[int] | None,
     public_origin: str | None = None,
     invoice_bot: Bot | None = None,
     payment_support_enabled: bool = False,
 ) -> web.Application:
-    if not token or not allowed_ids:
-        raise ValueError("Mini App requires a test bot token and a nonempty tester allowlist")
+    if not token or allowed_ids == frozenset():
+        raise ValueError("Mini App requires a bot token and an explicit access policy")
 
     rate_windows: dict[tuple[int, str], deque[float]] = {}
 
@@ -134,7 +134,7 @@ def create_app(
         user = telegram_user(headers[0], token, now=now.timestamp()) if len(headers) == 1 else None
         if user is None:
             return error("invalid_launch", 401)
-        if user.id not in allowed_ids:
+        if allowed_ids is not None and user.id not in allowed_ids:
             return error("access_denied", 403)
         method = "write" if request.method == "POST" else "read"
         limit = 20 if method == "write" else 120

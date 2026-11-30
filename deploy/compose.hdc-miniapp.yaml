@@ -1,0 +1,40 @@
+# Add after the existing Goaletto HDC overlays.
+services:
+  miniapp:
+    image: ${GOALETTO_IMAGE:?Set GOALETTO_IMAGE}
+    pull_policy: never
+    env_file: .env
+    command: ["python", "-m", "goaletto.miniapp.production"]
+    environment:
+      GOALETTO_ENVIRONMENT: production
+      GOALETTO_MINIAPP_PUBLIC_URL: https://goaletto.tg-games.com
+    volumes:
+      - type: bind
+        source: ${GOALETTO_ASSET_DIR:?Set GOALETTO_ASSET_DIR}
+        target: /app/assets/portraits/whole-v2
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      default: {}
+      tunnel:
+        aliases: [goaletto-miniapp]
+    mem_limit: 384m
+    cpus: 1
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:18766/healthz', timeout=5).close()"
+      interval: 30s
+      timeout: 7s
+      retries: 3
+      start_period: 10s
+
+networks:
+  tunnel:
+    external: true
+    name: hdc-tunnel
