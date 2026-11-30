@@ -37,7 +37,7 @@ class StaffCard:
 
 
 async def load_staff_card(
-    session: AsyncSession, actor: Actor, ownership_id: UUID, person_id: UUID
+    session: AsyncSession, actor: Actor, ownership_id: UUID, person_id: UUID, *, record: bool = True
 ) -> StaffCard:
     owner, club = await owned_club(session, actor)
     if owner.id != ownership_id:
@@ -86,9 +86,10 @@ async def load_staff_card(
         await session.get(Club, career.origin_club_id) if career and career.origin_club_id else None
     )
     footballer = await session.get(Player, person.id) if career else None
-    await user_effect(
-        session, actor, "market_opened", Surface.CLUB, ownership=owner, club_id=club.id
-    )
+    if record:
+        await user_effect(
+            session, actor, "market_opened", Surface.CLUB, ownership=owner, club_id=club.id
+        )
     return StaffCard(
         owner.id,
         person,

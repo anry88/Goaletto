@@ -180,6 +180,7 @@ function validRoute(value) {
   if (isFinanceView(value.view)) return validFinanceRoute(value);
   if (isFacilityView(value.view)) return validFacilityRoute(value);
   if (isMarketView(value.view)) return validMarketRoute(value);
+  if (isStaffView(value.view)) return validStaffRoute(value);
   if (value.view === "player") {
     return typeof value.arg === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.arg)
       ? {view: "player", arg: value.arg} : null;
@@ -240,7 +241,9 @@ function setRoute(view, arg, params = {}) {
 
 function goBack() {
   if (busy) return;
-  if (marketConfirm.open) {
+  if (managementConfirm.open) {
+    managementConfirm.close();
+  } else if (marketConfirm.open) {
     marketConfirm.close();
   } else if (facilityConfirm.open) {
     facilityConfirm.close();
@@ -295,10 +298,11 @@ function setLocale(language) {
 function showPanel(panel) {
   if (panel !== facilitiesPanel && facilityConfirm.open) facilityConfirm.close();
   if (panel !== marketPanel && marketConfirm.open) marketConfirm.close();
+  if (panel !== managementPanel && managementConfirm.open) managementConfirm.close();
   for (const section of [
     clubPanel, notice, selection, squadPanel, playerPanel, calendarPanel, matchPanel,
     sectionPanel, developmentPanel, lineupPanel, trainingPanel, financePanel, facilitiesPanel,
-    marketPanel,
+    marketPanel, managementPanel,
   ]) {
     section.hidden = section !== panel;
   }
@@ -437,6 +441,7 @@ function goTo(destination) {
   if (isFinanceView(target.view)) return loadFinance(target);
   if (isFacilityView(target.view)) return loadFacility(target);
   if (isMarketView(target.view)) return loadMarket(target);
+  if (isStaffView(target.view)) return loadStaff(target);
   if (isDevelopmentView(target.view)) return loadDevelopment(target);
   return loadSection(target.view);
 }
@@ -883,6 +888,7 @@ if (launch) {
     else if (!financePanel.hidden) loadFinance(route);
     else if (!facilitiesPanel.hidden) loadFacility(route);
     else if (!marketPanel.hidden) loadMarket(route);
+    else if (!managementPanel.hidden) goTo(route);
     else if (!squadPanel.hidden) loadSquad();
     else if (!calendarPanel.hidden) loadCalendar(calendarPage);
     else if (!matchPanel.hidden) loadMatch();

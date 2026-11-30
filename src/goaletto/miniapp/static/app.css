@@ -737,7 +737,7 @@ h1 {
   margin-block: 0.3rem;
 }
 
-#market-confirm {
+:is(#market-confirm, #management-confirm) {
   box-sizing: border-box;
   width: min(32rem, calc(100% - 1.5rem));
   max-height: 80vh;
@@ -748,16 +748,15 @@ h1 {
   background: var(--light);
 }
 
-#market-confirm::backdrop {
+:is(#market-confirm, #management-confirm)::backdrop {
   background: rgb(15 29 23 / 70%);
 }
 
-#market-confirm h2 {
+:is(#market-confirm, #management-confirm) h2 {
   margin-top: 0;
 }
 
-#market-confirm .action,
-#market-confirm .offer {
+:is(#market-confirm, #management-confirm) :is(.action, .offer) {
   width: 100%;
   margin-top: 0.4rem;
 }

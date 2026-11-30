@@ -146,9 +146,14 @@ def _portrait(
     kit_secondary: str,
     *,
     thumbnail: bool = False,
+    bank: str = "players",
 ) -> str | None:
     try:
-        recipe = recipe_for_age(recipe, bank="players", age=age)
+        try:
+            recipe = recipe_for_age(recipe, bank=bank, age=age)
+        except ValueError:
+            if bank != "staff":
+                raise
         result = render_whole(recipe, kit_primary=kit_primary, kit_secondary=kit_secondary, size=96)
         buffer = BytesIO()
         if thumbnail:

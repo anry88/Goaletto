@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from goaletto.application import (
-    candidates,
     club_country,
     club_rename,
     friendly,
@@ -17,16 +16,11 @@ from goaletto.application import (
     lineup,
     live_commands,
     notification_preferences,
-    scouting,
     training,
     training_reports,
 )
 from goaletto.application.game_actions import PermissionDenied, owned_club
 from goaletto.application.training_staff import staff_roster
-from goaletto.domain.finances import (
-    SCOUT_SEARCH_DAYS,
-    scout_mission_fee,
-)
 from goaletto.domain.lineup import (
     ATT_POSITIONS,
     DEF_POSITIONS,
@@ -52,6 +46,7 @@ from goaletto.miniapp.commands import JSON_VALUE
 from goaletto.miniapp.facilities import load_facilities
 from goaletto.miniapp.finance import finance_read
 from goaletto.miniapp.squad import match_portrait
+from goaletto.miniapp.staff import load_staff_resource
 from goaletto.miniapp.trades import trade_read
 from goaletto.presentation.person_names import person_name
 
@@ -215,48 +210,8 @@ async def load_form(
                 value = await load_facilities(
                     session, actor, resource, page=page, object_id=object_id
                 )
-            case "scout":
-                scout_screen = await scouting.load_scout(session, actor, record=False)
-                value = _document(scout_screen, "scout", "missions", "findings")
-                value["scout"] = _take(scout_screen.scout, "id", "name")
-                value["missions"] = [
-                    _take(item, "id", "status", "position", "due_at")
-                    for item in scout_screen.missions
-                ]
-                value["findings"] = [
-                    {
-                        "person": _take(item.person, "id", "name", "age", "country_code"),
-                        "position": item.player.position,
-                        "terms": _take(item.offer, "fee", "cycle_rate", "signed_at", "declined_at"),
-                    }
-                    for item in scout_screen.findings
-                ]
-                value["search_fees"] = {
-                    str(days): str(scout_mission_fee(scout_screen.skill, days))
-                    for days in SCOUT_SEARCH_DAYS
-                    if scout_screen.scout is not None
-                }
-            case "staff" | "staff-market":
-                staff_screen = (
-                    await candidates.load_club_staff(session, actor, record=False)
-                    if resource == "staff"
-                    else await candidates.load_candidates(
-                        session,
-                        actor,
-                        "staff",
-                        record=False,
-                        refresh_supply=False,
-                    )
-                )
-                value = _document(staff_screen, "items")
-                value["items"] = [
-                    {
-                        "person": _take(item.person, "id", "name", "age", "country_code"),
-                        "offer": _take(item.offer, "kind", "profile", "fee", "weekly_rate"),
-                        **_document(item, "person", "offer"),
-                    }
-                    for item in staff_screen.items
-                ]
+            case "scout" | "staff" | "staff-market" | "staff-card":
+                value = await load_staff_resource(session, actor, resource, object_id)
             case "finances" | "finance-cycles" | "finance-cycle":
                 value = await finance_read(session, actor, resource, page=page, object_id=object_id)
             case "friendly":

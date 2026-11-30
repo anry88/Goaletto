@@ -39,6 +39,7 @@ from goaletto.application import (
     player_release,
     scouting,
     stadium,
+    staff_career,
     staff_changes,
     stars,
     training,
@@ -242,6 +243,7 @@ COMMANDS: dict[str, Spec] = {
     "staff.confirm": _spec(
         staff_changes.execute_change, {"quote_id": UUID}, "id", "executed_at", with_time=True
     ),
+    "staff.decline": _spec(staff_career.decline_offer, {"person_id": UUID}, ownership="owner_id"),
     "scout.start": _spec(
         scouting.start_search,
         {

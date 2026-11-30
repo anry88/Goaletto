@@ -422,6 +422,8 @@ def create_app(
             "/training.js": ("training.js", "text/javascript"),
             "/finance.js": ("finance.js", "text/javascript"),
             "/facilities.js": ("facilities.js", "text/javascript"),
+            "/management.js": ("management.js", "text/javascript"),
+            "/staff.js": ("staff.js", "text/javascript"),
             "/market.js": ("market.js", "text/javascript"),
             "/app.css": ("app.css", "text/css"),
         }[path]
@@ -442,6 +444,8 @@ def create_app(
     app.router.add_get("/finance.js", assets)
     app.router.add_get("/facilities.js", assets)
     app.router.add_get("/market.js", assets)
+    app.router.add_get("/management.js", assets)
+    app.router.add_get("/staff.js", assets)
     app.router.add_get("/app.css", assets)
     app.router.add_get("/api/v1/home", home, allow_head=False)
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)

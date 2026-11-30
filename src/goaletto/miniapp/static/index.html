@@ -14,6 +14,8 @@
     <script defer src="/finance.js"></script>
     <script defer src="/facilities.js"></script>
     <script defer src="/market.js"></script>
+    <script defer src="/management.js"></script>
+    <script defer src="/staff.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -178,6 +180,16 @@
         <dialog id="market-confirm" aria-labelledby="market-confirm-title">
           <h2 id="market-confirm-title"></h2>
           <div id="market-confirm-content"></div>
+        </dialog>
+      </section>
+      <section id="management-panel" aria-labelledby="management-title" hidden>
+        <button id="management-back" class="text-button" type="button"></button>
+        <h1 id="management-title"></h1>
+        <p id="management-notice" class="player-meta" role="status" hidden></p>
+        <div id="management-content"></div>
+        <dialog id="management-confirm" aria-labelledby="management-confirm-title">
+          <h2 id="management-confirm-title"></h2>
+          <div id="management-confirm-content"></div>
         </dialog>
       </section>
     </main>

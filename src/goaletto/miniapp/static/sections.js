@@ -83,7 +83,7 @@ const feedbackReasons = [
 ];
 
 const relatedSections = {
-  staff: ["staff-market", "scout"], history: ["standings", "seasons"],
+  history: ["standings", "seasons"],
   seasons: ["standings"], settings: ["country", "rename", "stars", "feedback"],
   help: ["feedback"],
 };
@@ -94,20 +94,7 @@ function sectionTitle(key, locale) {
 
 function overviewRows(key, d, locale) {
   const l = navMessages[locale];
-  const n = new Intl.NumberFormat(locale);
-  const money = (value) => value == null ? "—" : n.format(BigInt(value));
-  const terms = (fee, wage) => `${l.fee} ${money(fee)} · ${l.cycleWage} ${money(wage)}`;
   switch (key) {
-    case "staff":
-      return (d.employed ?? []).map((item) => [item[1], item[3]]);
-    case "staff-market":
-      return (d.items ?? []).map((item) => [item.person.name, terms(item.offer.fee, item.offer.weekly_rate)]);
-    case "scout":
-      return [
-        [l.scout, d.scout?.name ?? l.noScout],
-        ...Object.entries(d.search_fees ?? {}).map(([days, fee]) => [l.searchDays(days), money(fee)]),
-        ...(d.findings ?? []).map((item) => [item.person.name, terms(item.terms.fee, item.terms.cycle_rate)]),
-      ];
     case "friendly":
       return [...(d.incoming ?? []), ...(d.outgoing ?? []), ...(d.recent ?? [])]
         .map((item) => [`${item.home_name} — ${item.away_name}`, item.day]);

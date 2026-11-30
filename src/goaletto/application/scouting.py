@@ -40,6 +40,7 @@ from goaletto.infrastructure.models import (
     ScoutDiscovery,
     ScoutMission,
     ScoutSigning,
+    Season,
     Staff,
     StaffQualification,
 )
@@ -456,6 +457,28 @@ async def finding_for(
     return Finding(offer, person, player)
 
 
+async def signing_availability(
+    session: AsyncSession, club_id: UUID, at: datetime
+) -> tuple[Season, str | None, datetime]:
+    season, window = await calendar_for(session, club_id, at)
+    if not window.contains(at):
+        return season, "window", window.opens_at
+    if await active_count(session, club_id) + await incoming_count(session, club_id) >= 25:
+        return season, "capacity", window.opens_at
+    if await session.scalar(
+        select(Fixture.id)
+        .where(
+            (Fixture.home_club_id == club_id) | (Fixture.away_club_id == club_id),
+            Fixture.lineup_lock_at <= at,
+            Fixture.status.in_(("scheduled", "live", "paused")),
+            Fixture.actual_finish_at.is_(None),
+        )
+        .limit(1)
+    ):
+        return season, "locked", window.opens_at
+    return season, None, window.opens_at
+
+
 async def sign_finding(
     session: AsyncSession, actor: Actor, ownership_id: UUID, person_id: UUID, quoted_fee: int
 ) -> ScoutSigning:
@@ -477,23 +500,11 @@ async def sign_finding(
     offer, player, person = finding.offer, finding.player, finding.person
     if quoted_fee != offer.fee:
         raise ValueError("Finding quote changed")
-    season, window = await calendar_for(session, club.id, actor.at)
-    if (
-        not window.contains(actor.at)
-        or await active_count(session, club.id) + await incoming_count(session, club.id) >= 25
-    ):
-        raise ValueError("Transfer window or roster capacity unavailable")
-    if await session.scalar(
-        select(Fixture.id)
-        .where(
-            (Fixture.home_club_id == club.id) | (Fixture.away_club_id == club.id),
-            Fixture.lineup_lock_at <= actor.at,
-            Fixture.status.in_(("scheduled", "live", "paused")),
-            Fixture.actual_finish_at.is_(None),
-        )
-        .limit(1)
-    ):
+    season, reason, _ = await signing_availability(session, club.id, actor.at)
+    if reason == "locked":
         raise ValueError("Wait until the locked fixture finishes")
+    if reason is not None:
+        raise ValueError("Transfer window or roster capacity unavailable")
     mission = await session.get(ScoutMission, offer.mission_id)
     if mission is None:
         raise ValueError("Missing search")
