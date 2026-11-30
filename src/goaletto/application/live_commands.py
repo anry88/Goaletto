@@ -123,10 +123,10 @@ async def _context(
     return ownership, club, fixture, match
 
 
-def _window(
-    match: Match, fixture: Fixture, state: MatchState, at: datetime
+def command_window(
+    match: Match, fixture: Fixture, phase: str, tick: int, at: datetime
 ) -> tuple[int | None, bool, datetime | None, bool]:
-    if fixture.status != "live" or state.phase not in {
+    if fixture.status != "live" or phase not in {
         MatchPhase.FIRST_HALF,
         MatchPhase.HALF_TIME,
         MatchPhase.SECOND_HALF,
@@ -136,12 +136,12 @@ def _window(
         MatchPhase.EXTRA_SECOND_HALF,
     }:
         return None, False, None, False
-    halftime = state.phase in {
+    halftime = phase in {
         MatchPhase.HALF_TIME,
         MatchPhase.EXTRA_BREAK,
         MatchPhase.EXTRA_HALF_TIME,
     }
-    target = state.tick + 1
+    target = tick + 1
     deadline = due_for(match, fixture, None if halftime else target)
     return target, halftime, deadline, at < deadline
 
@@ -196,7 +196,9 @@ async def load_live_screen(
     state = restore_state(match.state) if match and fixture.status != "scheduled" else None
     side = Side.HOME if fixture.home_club_id == club.id else Side.AWAY
     target, halftime, deadline, opened = (
-        _window(match, fixture, state, at) if match and state else (None, False, None, False)
+        command_window(match, fixture, state.phase, state.tick, at)
+        if match and state
+        else (None, False, None, False)
     )
     projected = state
     if match and state and target is not None and deadline is not None:
@@ -338,7 +340,9 @@ async def accept_live_command(
             raise PermissionDenied("Command identity reused with different content")
         return CommandReceipt(previous.id, previous.kind, previous.status, target)
     state = restore_state(match.state)
-    actual_target, actual_half, deadline, opened = _window(match, fixture, state, checked_at)
+    actual_target, actual_half, deadline, opened = command_window(
+        match, fixture, state.phase, state.tick, checked_at
+    )
     if not opened or (actual_target, actual_half) != (target, halftime) or deadline is None:
         raise CommandUnavailable("Decision window is closed or stale")
     ids = [UUID(value) for name, value in payload.items() if name.endswith("_id")]

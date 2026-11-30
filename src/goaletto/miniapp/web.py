@@ -40,6 +40,7 @@ from goaletto.miniapp.commands import (
     execute_command,
 )
 from goaletto.miniapp.entry import list_offers, prepare_entry, select_club
+from goaletto.miniapp.live import load_live
 from goaletto.miniapp.payments import invoice_for_order
 from goaletto.miniapp.reads import load_form
 from goaletto.miniapp.squad import load_player, load_squad
@@ -292,6 +293,28 @@ def create_app(
             return error("unavailable", 503)
         return web.json_response(data, headers=RESPONSE_HEADERS)
 
+    async def live(request: web.Request) -> web.Response:
+        now = datetime.now(UTC)
+        user = authenticate(request, now)
+        if isinstance(user, web.Response):
+            return user
+        cursor = request.query.get("after", "0")
+        if len(cursor) > 6 or not cursor.isascii() or not cursor.isdecimal():
+            return error("invalid_cursor", 400)
+        try:
+            fixture_id = UUID(request.match_info["fixture_id"])
+        except ValueError:
+            return error("invalid_fixture", 400)
+        try:
+            async with asyncio.timeout(5):
+                result = await load_live(database, user.id, fixture_id, now, int(cursor))
+        except PermissionDenied:
+            return error("match_unavailable", 404)
+        except (OSError, SQLAlchemyError, TimeoutError, ValueError) as exc:
+            logger.warning("Mini App live feed unavailable (%s)", type(exc).__name__)
+            return error("unavailable", 503)
+        return web.json_response(result, headers=RESPONSE_HEADERS)
+
     @web.middleware
     async def api_origin(
         request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -482,6 +505,7 @@ def create_app(
     app.router.add_get("/api/v1/clubs", club_offers, allow_head=False)
     app.router.add_get("/api/v1/calendar", calendar, allow_head=False)
     app.router.add_get("/api/v1/match/next", next_match, allow_head=False)
+    app.router.add_get("/api/v1/match/{fixture_id}/live", live, allow_head=False)
     app.router.add_get("/api/v1/squad", roster, allow_head=False)
     app.router.add_get("/api/v1/squad/{person_id}", roster, allow_head=False)
     app.router.add_get("/api/v1/contract", contract, allow_head=False)
