@@ -59,10 +59,10 @@ Live: одно табло с обновлениями и компактной л
 и лишается кнопок. Missing age variant или превышение caption budget дают текст.
 Генерация изображений и идентичности не менялись.
 
-При запуске бот обновляет native menu для приватных чатов: start/club/squad/lineup/
+При запуске бот обновляет список команд для приватных чатов: start/club/squad/lineup/
 match/table/history/settings/help в игровом режиме, start/help в предварительном.
 Default и ru описания русские, en описания английские; полная EN-локализация остаётся
-AND-87. MenuButtonCommands включён явно. Host-only allowlist доступа не меняется.
+AND-87. Кнопка меню настраивается отдельно через Telegram Bot API или BotFather.
 
 Проверено реальными Telegram API на двух разрешённых аккаунтах: три смены
 карточки в одном message_id на каждый клуб, PostgreSQL file_id reuse и возврат

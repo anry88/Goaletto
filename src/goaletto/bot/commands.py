@@ -1,4 +1,4 @@
-"""Native private-chat command menu, refreshed idempotently at bot startup."""
+"""Native private-chat commands, refreshed idempotently at bot startup."""
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError
@@ -6,7 +6,6 @@ from aiogram.types import (
     BotCommand,
     BotCommandScopeAllPrivateChats,
     BotCommandScopeChat,
-    MenuButtonCommands,
 )
 
 COMMANDS = (
@@ -65,6 +64,3 @@ async def configure_commands(
                 )
             except TelegramForbiddenError:
                 break
-    await bot.set_chat_menu_button(
-        menu_button=MenuButtonCommands(), request_timeout=MENU_REQUEST_TIMEOUT
-    )

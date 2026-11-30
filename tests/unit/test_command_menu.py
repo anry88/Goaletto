@@ -46,7 +46,7 @@ async def test_private_menu_refreshes_all_languages_and_game_mode() -> None:
         assert [c.command for c in commands] == expected
         assert kwargs["scope"].type == "all_private_chats"
     assert [kwargs["language_code"] for _, kwargs in bot.menus] == ["", "ru", "en"]
-    assert bot.buttons[0]["menu_button"].type == "commands"
+    assert bot.buttons == []
     await configure_commands(bot, game_enabled=False)  # type: ignore[arg-type]
     for commands, _ in bot.menus[3:]:
         assert [c.command for c in commands] == ["start", "help"]
