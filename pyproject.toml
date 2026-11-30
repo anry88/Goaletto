@@ -41,6 +41,7 @@ goaletto-raster-portraits = "goaletto.portraits.raster_cli:main"
 
 [tool.setuptools.package-data]
 "goaletto.presentation" = ["en.json"]
+"goaletto.miniapp" = ["static/*.html", "static/*.css", "static/*.js"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

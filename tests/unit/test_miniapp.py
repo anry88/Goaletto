@@ -1,0 +1,137 @@
+"""Exercise Telegram launch authentication and the Mini App HTTP contract."""
+
+import hashlib
+import hmac
+import json
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from goaletto.miniapp import web
+from goaletto.miniapp.auth import telegram_user
+from tests.unit.test_club_view_queries import Recorder
+
+TOKEN = "123456:TEST_ONLY"
+NOW = datetime(2026, 11, 30, 6, tzinfo=UTC)
+TESTER = 123
+
+
+def signed_launch(
+    *,
+    signed_at: datetime = NOW,
+    user_id: int = TESTER,
+    token: str = TOKEN,
+) -> str:
+    fields = {
+        "auth_date": str(int(signed_at.timestamp())),
+        "query_id": "miniapp-test-1",
+        "signature": "test-supplied-signature-field",
+        "user": json.dumps({"id": user_id, "first_name": "Test", "language_code": "en"}),
+    }
+    key = hmac.digest(b"WebAppData", token.encode(), hashlib.sha256)
+    message = "\n".join(f"{k}={fields[k]}" for k in sorted(fields))
+    fields["hash"] = hmac.digest(key, message.encode(), hashlib.sha256).hex()
+    return "Telegram " + urlencode(fields)
+
+
+@pytest.mark.parametrize("offset", [-3601, 31])
+def test_launch_rejects_expired_and_future_credentials(offset):
+    launch = signed_launch(signed_at=NOW + timedelta(seconds=offset))
+    assert telegram_user(launch, TOKEN, now=NOW.timestamp()) is None
+
+
+@pytest.mark.parametrize("offset", [-3600, 0, 30])
+def test_launch_accepts_signed_user_at_time_boundaries(offset):
+    launch = signed_launch(signed_at=NOW + timedelta(seconds=offset))
+    assert telegram_user(launch, TOKEN, now=NOW.timestamp()).id == TESTER
+
+
+def test_launch_rejects_tampering_wrong_bot_and_duplicate_fields():
+    launch = signed_launch()
+    for data in [
+        launch.replace("Test", "EntirelyDifferent"),
+        signed_launch(token="234567:OTHER_BOT"),
+        launch + "&auth_date=1",
+        "Telegram hash=é",
+    ]:
+        assert telegram_user(data, TOKEN, now=NOW.timestamp()) is None
+
+
+class ClubDatabase:
+    def __init__(self, row):
+        self.row = row
+        self.opens = 0
+
+    @asynccontextmanager
+    async def transaction(self):
+        self.opens += 1
+        yield self.row
+
+
+def club_database(now):
+    class MiniAppRecorder(Recorder):
+        async def scalar(self, statement):
+            if statement.column_descriptions[0]["entity"] is Manager:
+                return self.manager
+            if statement.column_descriptions[0]["entity"] is StarOrder:
+                return None
+            return await super().scalar(statement)
+
+    from goaletto.infrastructure.models import Manager, StarOrder
+
+    row = MiniAppRecorder()
+    row.manager.locale = "en"
+    row.club.budget = 9_007_199_254_740_999
+    row.ownership.expires_at = now + timedelta(days=1)
+    return ClubDatabase(row)
+
+
+async def test_home_reads_current_club_without_an_action_receipt():
+    database = club_database(NOW)
+    row = database.row
+    last_action = row.ownership.last_game_action_at
+    expires = row.ownership.expires_at
+    result = await web.load_home(database, TESTER, now=NOW)
+    assert result == {
+        "locale": "en",
+        "club": {
+            "name": "<Аврора>",
+            "tier": 5,
+            "budget": "9007199254740999",
+            "supporters": 2500,
+            "stadium_capacity": 5000,
+            "vip": False,
+        },
+    }
+    assert not row.added and not row.receipts
+    assert row.ownership.last_game_action_at == last_action
+    assert row.ownership.expires_at == expires
+    assert await web.load_home(database, TESTER, now=expires) == {"locale": "en", "club": None}
+    row.club.owner_telegram_id = TESTER + 1
+    assert await web.load_home(database, TESTER, now=NOW) == {"locale": "en", "club": None}
+
+
+async def test_http_home_requires_signed_allowlisted_identity_and_serves_assets():
+    now = datetime.now(UTC)
+    database = club_database(now)
+    app = web.create_app(database, token=TOKEN, allowed_ids=frozenset({TESTER}))
+    async with TestClient(TestServer(app)) as client:
+        root = await client.get("/")
+        assert root.status == 200
+        assert "telegram-web-app.js" in await root.text()
+        for path in ("/app.js", "/app.css"):
+            assert (await client.get(path)).status == 200
+        assert (await client.get("/api/v1/home")).status == 401
+        disallowed = {"Authorization": signed_launch(signed_at=now, user_id=TESTER + 1)}
+        assert (await client.get("/api/v1/home?club_id=123", headers=disallowed)).status == 403
+        assert database.opens == 0
+        authorized = {"Authorization": signed_launch(signed_at=now)}
+        response = await client.get("/api/v1/home?club_id=foreign", headers=authorized)
+        assert response.status == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        assert "Access-Control-Allow-Origin" not in response.headers
+        assert (await response.json())["club"]["name"] == "<Аврора>"
+        assert (await client.post("/api/v1/home", headers=authorized)).status == 405

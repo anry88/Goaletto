@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f2ede1">
+    <title>Goaletto</title>
+    <link rel="stylesheet" href="/app.css">
+    <script defer src="https://telegram.org/js/telegram-web-app.js?65"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="masthead">
+        <div class="wordmark">Goaletto<span>.</span></div>
+        <button id="refresh" class="text-button" type="button" hidden>Обновить</button>
+      </header>
+
+      <section class="club" aria-labelledby="club-name" hidden>
+        <div class="club-header">
+          <p id="tier" class="tier"></p>
+          <h1 id="club-name"></h1>
+          <p id="vip" class="vip" hidden>VIP</p>
+        </div>
+        <dl class="club-stats">
+          <div>
+            <dt id="budget-label">Баланс</dt>
+            <dd id="budget"></dd>
+          </div>
+          <div>
+            <dt id="supporters-label">Болельщики</dt>
+            <dd id="supporters"></dd>
+          </div>
+          <div>
+            <dt id="capacity-label">Места на стадионе</dt>
+            <dd id="capacity"></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="notice" aria-labelledby="notice-title">
+        <h1 id="notice-title">Мой клуб</h1>
+        <p id="status" role="status">Подключаемся к Telegram…</p>
+        <noscript>Включите JavaScript и откройте Goaletto через тестового бота.</noscript>
+      </section>
+    </main>
+  </body>
+</html>
