@@ -8,17 +8,26 @@ from goaletto.infrastructure.database import Database
 from goaletto.miniapp.auth import read_actor
 
 
-def _event(entry: ScheduleEntry, zone: str) -> dict[str, object]:
+def match_event(entry: ScheduleEntry, zone: str) -> dict[str, object]:
     return {
         "id": str(entry.id),
         "competition": entry.competition,
         "home": entry.home,
         "away": entry.away,
+        "day": entry.day.isoformat(),
+        "own": entry.own,
+        "can_open": entry.can_open,
+        "conditional": entry.conditional,
+        "venue": entry.venue,
+        "round": entry.round_number,
+        "stage": entry.stage,
+        "leg": entry.leg,
         "kickoff": local_datetime(entry.kickoff, zone) if entry.kickoff is not None else None,
         "status": entry.status,
         "focus": entry.focus,
         "intensity": entry.intensity,
-        "score": entry.result.score if entry.result else None,
+        "score": entry.result.score if entry.result else entry.live_score,
+        "winner": entry.result.winner if entry.result else None,
         "aggregate": entry.result.aggregate if entry.result else None,
         "penalties": entry.result.penalties if entry.result else None,
     }
@@ -39,7 +48,7 @@ async def load_calendar(
         "days": [
             {
                 "day": day.day.isoformat(),
-                "events": [_event(entry, screen.zone) for entry in day.entries],
+                "events": [match_event(entry, screen.zone) for entry in day.entries],
             }
             for day in screen.days
         ],
@@ -72,9 +81,7 @@ async def load_next_match(database: Database, telegram_id: int, now: datetime) -
         return {"match": None}
     return {
         "match": {
-            **_event(entry, screen.zone),
-            "day": entry.day.isoformat(),
-            "venue": entry.venue,
+            **match_event(entry, screen.zone),
             "lineup_lock": (
                 local_datetime(entry.lineup_lock_at, screen.zone)
                 if entry.lineup_lock_at is not None

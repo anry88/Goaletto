@@ -47,6 +47,7 @@ from goaletto.miniapp.facilities import load_facilities
 from goaletto.miniapp.finance import finance_read
 from goaletto.miniapp.squad import match_portrait
 from goaletto.miniapp.staff import load_staff_resource
+from goaletto.miniapp.tournaments import load_tournament
 from goaletto.miniapp.trades import trade_read
 from goaletto.presentation.person_names import person_name
 
@@ -216,6 +217,14 @@ async def load_form(
                 value = await finance_read(session, actor, resource, page=page, object_id=object_id)
             case "friendly":
                 value = _document(await friendly.load_friendly_screen(session, actor, record=False))
+                manager = await session.get(Manager, actor.manager_id)
+                value["zone"] = manager.timezone_name if manager else "UTC"
+                days = await friendly.challenge_days(session, actor)
+                value["days"] = days
+                if day in days and query:
+                    value["opponents"] = await friendly.challenge_opponents(
+                        session, actor, day, query
+                    )
             case "friendly-dates":
                 value = {"days": await friendly.challenge_days(session, actor)}
             case "friendly-opponents":
@@ -388,20 +397,8 @@ async def load_form(
                 value = _document(
                     await history.get_club_seasons_page(session, actor, page or 1, record=False)
                 )
-            case "standings":
-                if object_id is None:
-                    seasons = await history.get_club_seasons_page(session, actor, 1, record=False)
-                    object_id = seasons.entries[0].season_id if seasons.entries else None
-                if object_id is None:
-                    value = {"table": []}
-                else:
-                    archive = await history.get_season_archive(
-                        session, actor, object_id, record=False
-                    )
-                    value = _document(archive, "table")
-                    value["table"] = [
-                        {**_document(row), "points": row.points} for row in archive.table
-                    ]
+            case "standings" | "cup" | "champions" | "match-detail" | "friendly-history":
+                value = await load_tournament(session, actor, resource, page, object_id)
             case "live-controls":
                 live_controls_screen = await live_commands.load_live_screen(
                     session, actor, record=False

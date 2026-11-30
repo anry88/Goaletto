@@ -10,6 +10,8 @@ const sectionTitles = {
   stadium: ["Стадион", "Stadium"],
   finances: ["Финансы", "Finances"],
   friendly: ["Товарищеские", "Friendlies"],
+  cup: ["Кубок", "Cup"],
+  champions: ["Кубок чемпионов", "Champions Cup"],
   standings: ["Таблица лиги", "Standings"],
   history: ["Результаты", "Results"],
   seasons: ["Сезоны", "Seasons"],
@@ -95,11 +97,6 @@ function sectionTitle(key, locale) {
 function overviewRows(key, d, locale) {
   const l = navMessages[locale];
   switch (key) {
-    case "friendly":
-      return [...(d.incoming ?? []), ...(d.outgoing ?? []), ...(d.recent ?? [])]
-        .map((item) => [`${item.home_name} — ${item.away_name}`, item.day]);
-    case "standings":
-      return (d.table ?? []).map((item, index) => [`${index + 1}. ${item.name ?? item.club_name}`, item.points]);
     case "seasons":
       return (d.entries ?? []).map((item) => [`${l.season} ${item.number}`, d.tier ?? item.tier]);
     case "settings":

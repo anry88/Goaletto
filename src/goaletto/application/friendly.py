@@ -489,6 +489,7 @@ class FriendlyInviteCard:
     away_name: str
     day: date
     status: str
+    plan_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -510,6 +511,7 @@ def _card(row: FriendlyInvitation, names: dict[UUID, str]) -> FriendlyInviteCard
         names.get(row.away_club_id, "?"),
         row.assigned_day,
         row.status,
+        row.plan_id,
     )
 
 

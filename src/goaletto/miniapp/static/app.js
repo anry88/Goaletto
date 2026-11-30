@@ -180,6 +180,7 @@ function validRoute(value) {
   if (isFinanceView(value.view)) return validFinanceRoute(value);
   if (isFacilityView(value.view)) return validFacilityRoute(value);
   if (isMarketView(value.view)) return validMarketRoute(value);
+  if (isTournamentView(value.view)) return validTournamentRoute(value);
   if (isStaffView(value.view)) return validStaffRoute(value);
   if (value.view === "player") {
     return typeof value.arg === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value.arg)
@@ -441,6 +442,7 @@ function goTo(destination) {
   if (isFinanceView(target.view)) return loadFinance(target);
   if (isFacilityView(target.view)) return loadFacility(target);
   if (isMarketView(target.view)) return loadMarket(target);
+  if (isTournamentView(target.view)) return loadTournament(target);
   if (isStaffView(target.view)) return loadStaff(target);
   if (isDevelopmentView(target.view)) return loadDevelopment(target);
   return loadSection(target.view);
@@ -646,6 +648,7 @@ function renderCalendar(data) {
   const words = languages[locale];
   calendarPage = data.page;
   document.querySelector("#calendar-title").textContent = words.calendar;
+  document.querySelector("#calendar-tournaments").replaceChildren(tournamentNavigation("calendar"));
   const target = document.querySelector("#calendar-days");
   target.replaceChildren();
   const dates = new Intl.DateTimeFormat(locale, {
@@ -689,13 +692,12 @@ function renderCalendar(data) {
       if (label.textContent) item.append(label);
       item.append(heading);
       if (meta.textContent) item.append(meta);
-      if (event.id && ["finished", "applied", "cancelled"].includes(event.status)) {
-        const training = event.competition === "training";
-        item.append(asLink(
-          developmentWords[locale].report,
-          () => openDevelopment({view: training ? "training-report" : "report", arg: event.id}),
-        ));
+      if (event.competition === "training" && ["applied", "cancelled"].includes(event.status)) {
+        item.append(asLink(developmentWords[locale].report,
+          () => openDevelopment({view:"training-report", arg:event.id})));
       }
+      const action = matchEventAction(event);
+      if (action) item.append(action);
       if (event.competition === "training" && event.status === "scheduled") {
         item.append(asLink(trainingWords[locale].open, () => openDevelopment({view: "training", arg: day.day})));
       }
@@ -902,7 +904,7 @@ if (launch) {
     document.querySelector(`#${id}`).addEventListener("click", () => openDevelopment({view: "lineup"}));
   }
   openMatch.addEventListener("click", loadMatch);
-  matchBack.addEventListener("click", loadHome);
+  matchBack.addEventListener("click", goBack);
   matchCalendar.addEventListener("click", () => {
     returnRoute = {view: "match"};
     loadCalendar(1);

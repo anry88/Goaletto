@@ -374,6 +374,7 @@ async def get_club_results(
     season_id: UUID | None = None,
     record: bool = True,
     allow_unavailable_reports: bool = False,
+    competition: str | None = None,
 ) -> ClubResultsPage:
     _validate_page(page)
     if season_id is not None and not isinstance(season_id, UUID):
@@ -390,6 +391,8 @@ async def get_club_results(
         if membership is None:
             raise PermissionDenied("Season is not available")
     filters = _fixture_filters(club.id, season_id)
+    if competition is not None:
+        filters.append(Fixture.competition == competition)
     total_value = await session.scalar(select(func.count()).select_from(Fixture).where(*filters))
     total = int(total_value or 0)
     total_pages = _page_count(total)
