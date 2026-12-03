@@ -16,6 +16,7 @@ for (const file of ["live-motion.js", "live.js"]) {
 const movement = vm.runInContext("createLiveMovement",context);
 const nextCue = vm.runInContext("nextPitchCue",context);
 const words = vm.runInContext("liveWords",context);
+const liveText = vm.runInContext("liveText",context);
 const opposition = side => side==="home" ? "away" : "home";
 const formation = new Map(
   ["home","away"].flatMap(side =>
@@ -51,7 +52,7 @@ for (const side of ["home","away"]) {
   test("match penalty for "+side+" is one kick towards its attacking goal", () => {
     const defending = opposition(side);
     const poses = animate([
-      event("foul",defending,6000),
+      event("foul",defending,6000,{player_id:defending+"ML"}),
       event("yellow",defending,7000),
       event("penalty_awarded",side,9000),
       event("wide",side,13000,{
@@ -59,7 +60,9 @@ for (const side of ["home","away"]) {
       }),
     ], {end:15100});
     const progress = x => side==="home" ? x : 100-x;
-    assert(progress(poses.get(5900).x)>=82,"attacking buildup brings the ball into the box");
+    const foul=poses.get(5960);
+    assert(progress(foul.x)>=85,"attacking buildup brings the ball into the box");
+    assertFoulContact(foul,defending+"ML",side);
     const setup=poses.get(12000);
     assert.equal(progress(setup.x),90);
     assert.equal(setup.y,31);
@@ -75,6 +78,42 @@ for (const side of ["home","away"]) {
     assert.equal(all.filter((p,i)=>i>0 && progress(p.x)>100 && progress(all[i-1].x)<=100).length,1);
   });
 }
+
+function assertFoulContact(pose,foulerId,attackingSide) {
+  const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  const fouler=pose.players[foulerId];
+  const opponents=Object.entries(pose.players).filter(([id])=>id.startsWith(attackingSide));
+  assert(distance(fouler,pose)<3,"recorded fouler reaches the ball");
+  assert(opponents.some(([,p])=>distance(fouler,p)<4 && distance(p,pose)<2),
+    "recorded fouler reaches the opponent on the ball");
+}
+
+test("an ordinary foul brings the recorded player to the opponent with the ball", () => {
+  const poses=animate([event("foul","away",6000,{player_id:"awayML"})],{end:6100});
+  assertFoulContact(poses.get(5960),"awayML","home");
+});
+
+test("a quick foul after the goal kick still shows contact with the recorded player", () => {
+  const poses=animate([
+    event("wide","home",10000,{player_id:"homeFC", other_player_id:"awayGK"}),
+    event("foul","home",13340,{player_id:"homeML"}),
+  ],{end:13400});
+  assertFoulContact(poses.get(13300),"homeML","away");
+});
+
+test("the free-kick announcement leaves the method of the restart open", () => {
+  const award=event("direct_free_kick","away",10000,{player_id:"awayFC",player_name:"Taker"});
+  const poses=animate([
+    event("foul","home",6000,{player_id:"homeML"}),
+    award,
+    event("wide","away",14000,{restart:"free_kick",player_id:"awayFC"}),
+  ],{end:14100});
+  assertFoulContact(poses.get(5960),"homeML","away");
+  for (const [locale,label] of [["ru","Штрафной"],["en","Free kick"]]) {
+    context.locale=locale;
+    assert.equal(liveText({},award),label);
+  }
+});
 
 test("a replay seek just before the outcome still shows the penalty from the mark", () => {
   const poses=animate([

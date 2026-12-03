@@ -19,7 +19,7 @@ const liveWords = {
     field:"Схема поля и положения игроков",
     penaltyGoal:"Гол с пенальти", freeKickGoal:"Гол со штрафного",
     events:{goal:"Гол", save:"Сейв", wide:"Удар мимо", post:"Удар в каркас",
-      throw_in:"Аут", direct_free_kick:"Прямой штрафной",
+      throw_in:"Аут", direct_free_kick:"Штрафной",
       penalty_awarded:"Назначен пенальти", interception:"Перехват", corner:"Угловой", foul:"Фол", yellow:"Жёлтая карточка",
       red:"Удаление", injury:"Травма", substitution:"Замена", automatic_substitution:"Замена после травмы",
       replacement_unavailable:"Игрок покинул поле", emergency_goalkeeper:"Новый вратарь",
@@ -43,7 +43,7 @@ const liveWords = {
     field:"Pitch diagram and player positions",
     penaltyGoal:"Penalty goal", freeKickGoal:"Free-kick goal",
     events:{goal:"Goal", save:"Save", wide:"Shot wide", post:"Off the woodwork",
-      throw_in:"Throw-in", direct_free_kick:"Direct free kick",
+      throw_in:"Throw-in", direct_free_kick:"Free kick",
       penalty_awarded:"Penalty awarded", interception:"Interception", corner:"Corner", foul:"Foul", yellow:"Yellow card",
       red:"Sent off", injury:"Injury", substitution:"Substitution", automatic_substitution:"Injury substitution",
       replacement_unavailable:"Player leaves the pitch", emergency_goalkeeper:"New goalkeeper",
@@ -138,6 +138,7 @@ function liveText(data, event) {
     : event.kind === "goal" && event.restart === "free_kick" ? words.freeKickGoal
     : words.events[event.kind];
   if (!label) return "";
+  if (event.kind === "direct_free_kick") return label;
   const defending = ["save","interception"].includes(event.kind);
   const side = defending ? (event.side === "home" ? "away" : "home") : event.side;
   const who = event.kind === "save" ? event.other_player_name
@@ -239,20 +240,22 @@ function nextPitchCue(session,now) {
         (direct && next.restart===direct && liveShotEvents.has(next.kind)) ||
         (event.kind==="corner" && (liveShotEvents.has(next.kind) || next.kind==="interception"))
       ) ? next : null;
-      const penaltyFoul=event.kind==="foul" ? penaltyAfterFoul(frame.events,j) : null;
-      return {event,at,following,followingAt:following ? frame.from+following.offset_ms : null,penaltyFoul};
+      const foulRestart=event.kind==="foul" ? restartAfterFoul(frame.events,j) : null;
+      return {event,at,following,followingAt:following ? frame.from+following.offset_ms : null,foulRestart};
     }
   }
   return null;
 }
 
-function penaltyAfterFoul(events,index) {
+function restartAfterFoul(events,index) {
   const foul=events[index];
   let next=index+1;
   while (["yellow","red","emergency_goalkeeper"].includes(events[next]?.kind)) next++;
   const award=events[next], kick=events[next+1];
-  return award?.kind==="penalty_awarded" && award.minute===foul.minute &&
-    award.side===pitchOther(foul.side) && kick?.restart==="penalty" &&
+  const kind=award?.kind==="penalty_awarded" ? "penalty"
+    : award?.kind==="direct_free_kick" ? "free_kick" : null;
+  return kind && award.minute===foul.minute &&
+    award.side===pitchOther(foul.side) && kick?.restart===kind &&
     kick.side===award.side && kick.minute===award.minute ? kick : null;
 }
 
@@ -349,7 +352,8 @@ function renderLiveMatch(session, now) {
         data.possession?.home_bps ?? 5000)/10000,
       active,phase,
     });
-    liveDraw(scene,session.colors,recent);
+    const highlight=recent?.event.kind==="foul" && now-recent.at>1200 ? null : recent;
+    liveDraw(scene,session.colors,highlight);
   }
 }
 
