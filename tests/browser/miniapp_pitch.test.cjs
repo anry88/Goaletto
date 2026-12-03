@@ -38,10 +38,10 @@ function animate(events,{start=0,end=16000}={}) {
       const next=events[session.eventIndex++];
       if (!["yellow","red"].includes(next.kind)) action={event:next,at:next.offset_ms};
     }
-    const {ball,players}=update({
+    const {ball,players,holder}=update({
       time,formation,action,cue:nextCue(session,time),homeShare:.5,active:true,
     });
-    poses.set(time,{...ball,players:Object.fromEntries(
+    poses.set(time,{...ball,holder,players:Object.fromEntries(
       [...players].map(([id,p])=>[id,{x:p.x,y:p.y}]),
     )});
   }
@@ -147,5 +147,43 @@ test("a shootout kick still uses the same end for either side", () => {
     assert.equal(poses.get(4300).x,90);
     assert([...poses.values()].some(p=>p.x>100));
     assert([...poses.values()].every(p=>p.x>=0));
+  }
+});
+
+test("open-play possession changes when the challenger reaches the ball", () => {
+  const poses=animate([],{end:14000});
+  const frames=[...poses];
+  const index=frames.findIndex(([,p],i)=>i>0 &&
+    frames[i-1][1].holder?.startsWith("home") && p.holder?.startsWith("away"));
+  assert(index>0,"a continuous carry ends in a challenge and a new holder");
+  const [time,won]=frames[index], [,lost]=frames[index-1];
+  const defender=won.players[won.holder];
+  assert(Math.hypot(defender.x-won.x,defender.y-won.y)<=2.2);
+  assert(Math.hypot(lost.x-won.x,lost.y-won.y)<1);
+  const approach=frames.filter(([t,p])=>t>=time-300 && t<time && p.holder===lost.holder);
+  assert(approach.length>3 && approach.every(([,p],i)=>i===0 || p.x>=approach[i-1][1].x),
+    "the ball carrier continues towards its own attacking end until losing the ball");
+});
+
+test("open play supports a first-time shot and a controlled shot with short buildup", () => {
+  for (const [id,firstTouch] of [["b",true],["c",false]]) {
+    const poses=animate([
+      event("wide","away",12800,{id,player_id:"awayMC",other_player_id:"homeGK"}),
+    ],{end:13400});
+    const frames=[...poses];
+    const shot=frames.findIndex(([,p],i)=>i>0 && p.x<0 && frames[i-1][1].x>=0);
+    assert(shot>0,"the final ball is followed by a shot");
+    const holders=frames.slice(0,shot).map(([,p])=>p.holder).filter(Boolean)
+      .filter((holder,i,all)=>holder!==all[i-1] && holder.startsWith("away"));
+    assert(holders.length<=3,"one supporting pass at most before the final pass");
+    assert.equal(holders.includes("awayMC"),!firstTouch);
+    const before=poses.get(10000), closing=poses.get(12000);
+    for (const side of ["home","away"]) {
+      const movers=Object.entries(before.players).filter(([id,p])=>{
+        const moved=closing.players[id];
+        return id.startsWith(side) && Math.hypot(moved.x-p.x,moved.y-p.y)>2;
+      });
+      assert(movers.length>=2,"both sides move before the shot");
+    }
   }
 });

@@ -4,6 +4,8 @@ const pitchCues = new Set([...pitchShots,"corner","throw_in","direct_free_kick",
 const shotFlightTime = 620;
 const touchBeforeShot = 230;
 const isShootoutKick = event => event.kind==="penalty_scored" || event.kind==="penalty_missed";
+const openShot = event => event?.side && pitchShots.has(event.kind) &&
+  !event.restart && !isShootoutKick(event);
 const pitchOther = side => side === "home" ? "away" : "home";
 const pitchDirection = side => side === "home" ? 1 : -1;
 const pitchClamp = (n,min,max) => Math.min(max,Math.max(min,n));
@@ -29,9 +31,10 @@ const pitchRole = position => pitchRoles[position] ?? "link";
 function createLiveMovement() {
   const players = new Map();
   let ball={...pitchCenter}, holder=null, lastHolder=null, flight=null;
+  let controlSide=null, challenger=null;
   let timeBefore=null, nextPass=0, stintUntil=0, seenAction=null, firedShot=null;
   let restart=null, pendingShot=null, shot=null, moveIndex=0;
-  let throwExit=null, foulScene=null;
+  let throwExit=null, foulScene=null, attack=null;
 
   const current = () => players.get(holder);
   const sidePlayers = side => [...players.values()].filter(p=>p.side===side);
@@ -55,9 +58,29 @@ function createLiveMovement() {
     holder=null;
   }
 
-  function take(player) {
+  function take(player,time,homeShare) {
     holder=player?.id ?? null;
     flight=null;
+    if (player && controlSide!==player.side) {
+      controlSide=player.side;
+      challenger=null;
+      beginStint(time,homeShare,controlSide);
+    }
+  }
+
+  function pressForBall(side) {
+    const defender=closest(side,current() ?? ball,p=>p.position!=="GK");
+    challenger=defender?.id ?? null;
+    return challenger!==null;
+  }
+
+  function winBall(time,homeShare) {
+    const defender=players.get(challenger);
+    if (!defender || !current() || flight || defender.side===controlSide) return;
+    if (pitchDistance(defender,ball)<=2.2) {
+      take(defender,time,homeShare);
+      nextPass=time+480;
+    }
   }
 
   function beginStint(time,homeShare,side) {
@@ -65,13 +88,13 @@ function createLiveMovement() {
     stintUntil=time+18000*pitchClamp(share,0.18,0.82);
   }
 
-  function ballAt(time,dt) {
+  function ballAt(time,dt,homeShare) {
     if (flight) {
       const target=players.get(flight.target);
       const end=target?contact(target):flight.end;
       const fraction=pitchClamp((time-flight.time)/flight.duration,0,1);
       ball=pitchMix(flight.from,end,fraction*(1.18-0.18*fraction));
-      if (fraction===1) take(target);
+      if (fraction===1) take(target,time,homeShare);
     } else if (current()) {
       ball=pitchApproach(ball,contact(current()),dt*25);
     }
@@ -96,10 +119,16 @@ function createLiveMovement() {
   }
 
   function targetPoint(cue) {
-    if (!cue?.event.side || !pitchShots.has(cue.event.kind) || cue.event.restart ||
-        isShootoutKick(cue.event)) return null;
-    const {event}=cue, dir=pitchDirection(event.side);
-    return {x:50+dir*32,y:pitchClamp(ball.y,22,40)};
+    if (!openShot(cue?.event)) return null;
+    if (attack?.id!==cue.event.id) {
+      const {event}=cue, dir=pitchDirection(event.side);
+      const variant=[...event.id].reduce((n,c)=>n+c.charCodeAt(0),0)%6;
+      const shooter=players.get(event.player_id);
+      const lane=pitchClamp((shooter?.y ?? ball.y)*.65+ball.y*.35+(variant-2)*1.7,15,47);
+      attack={id:event.id,point:{x:50+dir*(28+variant*2.6),y:lane},
+        firstTouch:variant%2===0,supportSent:false};
+    }
+    return attack.point;
   }
 
   function actors(cue,point) {
@@ -184,11 +213,12 @@ function createLiveMovement() {
   function movePlayers(dt,formation,point,runner,keeper,active,time,cue,foul) {
     if (!active) return;
     const reaction=shot && time<shot.reactUntil ? shot : null;
-    const attackingSide=runner?.side ?? reaction?.side ?? current()?.side
-      ?? players.get(flight?.target)?.side;
+    const attackingSide=controlSide;
     const focus=point ?? ball;
     const pursuer=!foul && attackingSide &&
-      closest(pitchOther(attackingSide),ball,p=>p.position!=="GK");
+      (players.get(challenger) ?? closest(pitchOther(attackingSide),ball,p=>p.position!=="GK"));
+    const cover=!foul && attackingSide && runner && closest(pitchOther(attackingSide),runner,p=>
+      p!==pursuer && p.position!=="GK");
     const shotProgress=reaction ? pitchClamp((time-reaction.launchedAt)/850,0,1) : 0;
     for (const [id,base] of formation) {
       const player=players.get(id);
@@ -220,14 +250,37 @@ function createLiveMovement() {
         // Follow the shot's lateral direction through the contact with the net or hands.
         target={x:50-dir*47,y:pitchClamp(reaction.finish.y,25.5,36.5)};
         speed=13;
+      } else if (pursuer?.id===id) {
+        const threat=current() ?? ball;
+        if (id===challenger) {
+          target=ball;
+          speed=16;
+        } else {
+          target={x:pitchClamp(threat.x-dir*2.1,3,97),y:pitchClamp(threat.y,5,57)};
+          speed=point ? 13 : 10.8;
+        }
+      } else if (id===holder && role!=="keeper" && !reaction && !foul) {
+        const stride=challenger ? 1.6 : 3.4;
+        const progress=(player.x-50)*dir;
+        const limit=point ? (point.x-50)*dir+(runner?.id===id ? 1 : -4) : 43;
+        const depth=Math.max(progress,Math.min(limit,progress+stride));
+        const lane=point?.y ?? player.base.y;
+        const swerve=Math.sin((time+player.base.runSlot*410)/620)*(point ? 5 : 3);
+        const awayFromPressure=pursuer ? (pursuer.y<player.y ? 1.7 : -1.7) : 0;
+        target={x:pitchClamp(50+dir*depth,4,96),y:pitchClamp(lane+swerve+awayFromPressure,8,54)};
+        speed=point ? 9 : 6.4;
       } else if (runner?.id===id && reaction?.shooter!==id) {
         const remaining=cue.at-time;
-        const lead=pitchClamp((remaining-shotFlightTime)/560,0,10);
-        target={x:point.x-dir*lead,y:point.y+(base.y-31)*lead*.025};
+        const lead=pitchClamp((remaining-shotFlightTime)/480,0,14);
+        target={x:point.x-dir*lead,y:point.y+(base.y-31)*lead*.04};
         speed=14;
       } else if (keeper?.id===id) {
         target={x:50-dir*46,y:pitchClamp(point.y,26,36)};
         speed=8;
+      } else if (cover?.id===id) {
+        const goalSide=runner.x-dir*4;
+        target={x:pitchClamp(goalSide,4,96),y:pitchClamp(runner.y+(base.y<runner.y?-2:2),4,58)};
+        speed=11.5;
       } else if (attacking && (point || reaction) && ["forward","wide","link"].includes(role)) {
         const inBox=focus.x>75 || focus.x<25;
         const run=cue ? pitchClamp((7600-(cue.at-time)-player.base.lane*420)/2800,0,1) : 1;
@@ -237,18 +290,18 @@ function createLiveMovement() {
           const runOn=shotProgress*(6+lane*2);
           const depth=role==="link"?23:role==="wide"?33:39;
           const cut=base.y<31 ? -1 : 1;
-          const y=centreLine+cut*shotProgress*(role==="wide"?4:2+lane);
-          const goalRun={x:50+dir*pitchClamp(depth+lane*2+runOn,0,47),y};
-          target=pitchMix(movement,goalRun,run);
+          const dart=Math.sin((time+player.base.runSlot*640)/710);
+          const width=pitchClamp((ball.y-centreLine)*.16,-4,4);
+          const y=centreLine+width+cut*(dart*3.5+shotProgress*(role==="wide"?4:2+lane));
+          const goalRun={x:50+dir*pitchClamp(depth+lane*2+runOn+dart*4,0,46),y};
+          target=pitchMix(movement,goalRun,run*.88);
           speed+=2;
         }
-      } else if (pursuer?.id===id) {
-        const threat=runner ?? ball;
-        target=pitchMix(movement,threat,point||reaction?0.63:0.49);
-        speed=10.8;
-      } else if (!attacking && reaction && role==="back" && pitchDistance(player,ball)<30) {
+      } else if (!attacking && (point || reaction) && role==="back" && pitchDistance(player,focus)<38) {
         const nearPost=base.y<31 ? 24 : 38;
-        target={x:50-dir*(30+player.base.lane*3+7*shotProgress),y:nearPost};
+        const tracking=pitchClamp((ball.y-nearPost)*.35,-7,7);
+        target=pitchMix(movement,{x:50-dir*(30+player.base.lane*3+7*shotProgress),
+          y:nearPost+tracking},.7);
         speed=9;
       } else if (flight?.target===id) {
         target=pitchMix(movement,{x:player.x+2.5*dir,y:player.y},0.52);
@@ -257,7 +310,7 @@ function createLiveMovement() {
     }
   }
 
-  function finishAction(action,time,homeShare,cue) {
+  function finishAction(action,time,cue) {
     if (!action || action.event.id===seenAction || time-action.at>1800) return;
     seenAction=action.event.id;
     const {event}=action;
@@ -300,7 +353,7 @@ function createLiveMovement() {
     if (event.kind==="interception") {
       const receiver=closest(pitchOther(event.side),ball,p=>p.position!=="GK");
       if (receiver) send(receiver,time,520);
-      beginStint(time,homeShare,pitchOther(event.side));
+      challenger=null;
       nextPass=time+1050;
       return;
     }
@@ -325,7 +378,6 @@ function createLiveMovement() {
       const {runner,keeper}=actors(action,targetPoint(action));
       restart=null;
       if (runner && holder!==runner.id) {
-        if (!flight) send(runner,time,420);
         pendingShot={event,runner:runner.id,keeper:keeper?.id};
       } else {
         shoot(event,time,540,keeper);
@@ -343,6 +395,7 @@ function createLiveMovement() {
       x:50+dir*(goal?51.5:52),
       y:goal ? (ball.y<=31?35:27) : event.kind==="wide"?43:event.kind==="post"?26:39,
     };
+    challenger=null;
     shot={side:event.side,shooter:event.player_id,keeper:keeper?.id,finish,kind:event.kind,shootout,
       launchedAt:time,reactUntil:time+duration+(goal?1200:550),
       restartAt:shootout ? null : time+duration+(goal?420:230)};
@@ -382,11 +435,28 @@ function createLiveMovement() {
   function playBuildup(cue,time,runner,keeper) {
     if (firedShot===cue.event.id) return;
     const release=cue.at-shotFlightTime;
-    if (holder===runner.id && time>=release) {
-      shoot(cue.event,time,Math.max(290,cue.at-time),keeper);
+    if (holder===runner.id) {
+      if (time>=release) shoot(cue.event,time,Math.max(290,cue.at-time),keeper);
       return;
     }
-    buildToTouch(time,release-touchBeforeShot,runner);
+    if (flight || current()?.side!==runner.side) return;
+    // First-time attempts meet the final pass at the strike instead of holding it.
+    const touchAt=release-(attack.firstTouch ? 0 : touchBeforeShot);
+    const left=touchAt-time, travel=passTime(runner);
+    if (left<=travel+80) {
+      send(runner,time,Math.max(180,left));
+      return;
+    }
+
+    const owner=current();
+    const assister=players.get(cue.event.assist_player_id);
+    const knownPass=assister?.side===owner.side && assister!==owner && assister!==runner;
+    if (attack.supportSent || left<1600 || (!knownPass && pitchDistance(ball,attack.point)<27)) return;
+    const support=knownPass ? assister : openTeammate(owner,false);
+    if (support && support!==runner && pitchDistance(owner,support)>=7) {
+      send(support,time,passTime(support));
+      attack.supportSent=true;
+    }
   }
 
   function restartTargets(kind,side,spot,taker,receiver,keeper) {
@@ -506,9 +576,10 @@ function createLiveMovement() {
         end:kickAt-Math.min(320,spread*.16)+(player===kicker?90:0)});
     }
     const placement=hold ? {spot,at:placeAt} : null;
-    restart={kind,side,event,kickAt,taker:kicker?.id,receiver:receiver?.id,keeper:keeper?.id,runs,placement};
+    restart={kind,event,kickAt,taker:kicker?.id,receiver:receiver?.id,keeper:keeper?.id,runs,placement};
     ball={...(hold ?? spot)};
     flight=holder=shot=pendingShot=null;
+    controlSide=challenger=null;
   }
 
   function prepareCorner(cue,time,kickAt,following) {
@@ -581,7 +652,7 @@ function createLiveMovement() {
   }
 
   function advanceRestart(time,homeShare) {
-    const {kind,side,event,kickAt,runs}=restart;
+    const {kind,event,kickAt,runs}=restart;
     if (restart.placement && time>=restart.placement.at) {
       ball={...restart.placement.spot};
       restart.placement=null;
@@ -599,12 +670,12 @@ function createLiveMovement() {
     const keeper=players.get(restart.keeper);
     restart=null;
     if (["penalty","matchPenalty","directFreeKick"].includes(kind)) {
+      take(taker,time,homeShare);
       shoot(event,time,shotFlightTime,keeper);
       return;
     }
+    take(taker,time,homeShare);
     if (receiver) send(receiver,time,kind==="corner" ? 680 : passTime(receiver));
-    else take(taker);
-    beginStint(time,homeShare,side);
     nextPass=time+1100;
   }
 
@@ -615,12 +686,14 @@ function createLiveMovement() {
     if (reset) {
       players.clear();
       ball={...pitchCenter};
-      holder=lastHolder=flight=restart=pendingShot=shot=throwExit=foulScene=null;
+      holder=lastHolder=flight=restart=pendingShot=shot=throwExit=foulScene=attack=null;
+      controlSide=challenger=null;
       moveIndex=0;
       seenAction=firedShot=null;
       nextPass=stintUntil=time;
     }
     for (const id of players.keys()) if (!formation.has(id)) players.delete(id);
+    if (challenger && (!players.has(challenger) || (!current() && !flight))) challenger=null;
     let slot=0;
     for (const [id,base] of formation) {
       const player=players.get(id);
@@ -632,9 +705,15 @@ function createLiveMovement() {
       }
       slot++;
     }
-    const clearPlay=!restart && !shot && !throwExit;
-    const foul=clearPlay && cue?.event.kind==="foul" && cue.event.side ? planFoul(cue) : null;
-    const point=clearPlay ? foul?.point ?? targetPoint(cue) : null;
+    const clearPlay=active && !restart && !shot && !throwExit && !pendingShot;
+    const isFoul=cue?.event.kind==="foul" && cue.event.side;
+    const cueSide=isFoul ? pitchOther(cue.event.side) : openShot(cue?.event) ? cue.event.side : null;
+    const followingPlay=clearPlay && cueSide && cueSide===controlSide;
+    if (clearPlay && cueSide && current() && cueSide!==controlSide && !flight && !challenger) {
+      pressForBall(cueSide);
+    }
+    const foul=followingPlay && isFoul ? planFoul(cue) : null;
+    const point=followingPlay ? foul?.point ?? targetPoint(cue) : null;
     const {runner,keeper}=foul ? {runner:players.get(foul.runner),keeper:null} : actors(cue,point);
     if (!restart) {
       movePlayers(dt,formation,point,runner,keeper,active,time,cue,foul);
@@ -642,12 +721,14 @@ function createLiveMovement() {
     if (!active) {
       if (["half_time","extra_break","extra_half_time"].includes(phase)) {
         flight=holder=restart=pendingShot=shot=throwExit=foulScene=null;
+        controlSide=challenger=attack=null;
       }
       return {players,ball,holder};
     }
-    ballAt(time,dt);
+    ballAt(time,dt,homeShare);
+    winBall(time,homeShare);
 
-    finishAction(action,time,homeShare,cue);
+    finishAction(action,time,cue);
     afterShot(time,cue);
     if (!restart && !shot && !flight && !pendingShot && !throwExit &&
         cue?.event.kind==="throw_in" && cue.at-time<=1500) {
@@ -679,7 +760,11 @@ function createLiveMovement() {
         shoot(pendingShot.event,time,540,players.get(pendingShot.keeper));
         pendingShot=null;
       } else if (!flight) {
-        send(shooter,time,420);
+        if (current() && controlSide!==shooter.side) {
+          if (!challenger) pressForBall(shooter.side);
+        } else {
+          send(shooter,time,420);
+        }
       }
       return {players,ball,holder};
     }
@@ -689,27 +774,24 @@ function createLiveMovement() {
       else playBuildup(cue,time,runner,keeper);
       return {players,ball,holder};
     }
-    if (shot || flight || phase==="penalties") return {players,ball,holder};
+    if (shot || flight || challenger || phase==="penalties") return {players,ball,holder};
     if (!current()) {
-      const side=cue?.event.side??(homeShare>=0.5?"home":"away");
+      const side=controlSide ?? cueSide ?? cue?.event.side ?? (homeShare>=0.5?"home":"away");
       const player=closest(side,ball) ?? closest(pitchOther(side),ball);
       if (player) {
         if (pitchDistance(ball,contact(player))>1.2) send(player,time,580);
-        else take(player);
-        beginStint(time,homeShare,player.side);
+        else take(player,time,homeShare);
         nextPass=time+820;
       }
       return {players,ball,holder};
     }
     if (time>=nextPass) {
       const owner=current();
-      const changing=time>=stintUntil;
-      const recipient=changing ? closest(pitchOther(owner.side),ball,p=>p.position!=="GK")
-        : openTeammate(owner,pitchDirection(owner.side)*(ball.x-50)>21 || moveIndex%7===6);
+      if (time>=stintUntil && pressForBall(pitchOther(owner.side))) return {players,ball,holder};
+      const recipient=openTeammate(owner,pitchDirection(owner.side)*(ball.x-50)>33 || moveIndex%8===7);
       if (recipient) {
         const travel=pitchClamp(pitchDistance(ball,recipient)*27,260,900);
         send(recipient,time,travel);
-        if (changing) beginStint(time,homeShare,recipient.side);
         moveIndex++;
         nextPass=time+travel+590+(moveIndex%4)*170;
       } else {
