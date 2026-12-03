@@ -3,7 +3,7 @@ const pitchShots = new Set(["goal","save","post","wide","penalty_scored","penalt
 const pitchCues = new Set([...pitchShots,"corner","throw_in","direct_free_kick","penalty_awarded","foul","injury","interception"]);
 const shotFlightTime = 620;
 const touchBeforeShot = 230;
-const isPenalty = event => event.kind.startsWith("penalty_");
+const isShootoutKick = event => event.kind==="penalty_scored" || event.kind==="penalty_missed";
 const pitchOther = side => side === "home" ? "away" : "home";
 const pitchDirection = side => side === "home" ? 1 : -1;
 const pitchClamp = (n,min,max) => Math.min(max,Math.max(min,n));
@@ -31,6 +31,7 @@ function createLiveMovement() {
   let ball={...pitchCenter}, holder=null, lastHolder=null, flight=null;
   let timeBefore=null, nextPass=0, stintUntil=0, seenAction=null, firedShot=null;
   let restart=null, pendingShot=null, shot=null, moveIndex=0;
+  let throwExit=null;
 
   const current = () => players.get(holder);
   const sidePlayers = side => [...players.values()].filter(p=>p.side===side);
@@ -95,14 +96,16 @@ function createLiveMovement() {
   }
 
   function targetPoint(cue) {
-    if (!cue?.event.side || !pitchShots.has(cue.event.kind)) return null;
+    if (cue?.penaltyFoul) return penaltyFoulPoint(cue.penaltyFoul.side);
+    if (!cue?.event.side || !pitchShots.has(cue.event.kind) || cue.event.restart ||
+        isShootoutKick(cue.event)) return null;
     const {event}=cue, dir=pitchDirection(event.side);
     return {x:50+dir*32,y:pitchClamp(ball.y,22,40)};
   }
 
   function actors(cue,point) {
     if (!point || !cue?.event.side) return {runner:null,keeper:null};
-    const {event}=cue, dir=pitchDirection(event.side);
+    const event=cue.penaltyFoul ?? cue.event, dir=pitchDirection(event.side);
     const runner=players.get(event.player_id) ??
       closest(event.side,point,p=>p.position!=="GK") ?? closest(event.side,point);
     const keeper=players.get(event.other_player_id) ??
@@ -175,7 +178,7 @@ function createLiveMovement() {
     for (const [id,base] of formation) {
       const player=players.get(id);
       const dir=pitchDirection(base.side), role=pitchRole(base.position);
-      if (shot?.penalty) {
+      if (shot?.shootout) {
         if (reaction?.keeper===id) {
           const dive={x:99,y:pitchClamp(reaction.finish.y,26,36)};
           Object.assign(player,pitchApproach(player,dive,dt*12));
@@ -240,21 +243,28 @@ function createLiveMovement() {
     if (!event.side) return;
     if (event.kind==="foul") {
       const next=cue?.event;
-      if (next?.minute===event.minute && next.side===pitchOther(event.side) &&
-          ["direct_free_kick","penalty_awarded"].includes(next.kind)) return;
+      if (next?.minute===event.minute && next.side===pitchOther(event.side)) {
+        if (next.kind==="penalty_awarded" && cue.following) {
+          prepareDirectShot(cue.following,time,cue.followingAt-shotFlightTime,{
+            hold:penaltyFoulPoint(next.side), placeAt:cue.at,
+          });
+          return;
+        }
+        if (next.kind==="direct_free_kick") return;
+      }
       startRestart("freeKick",pitchOther(event.side),{x:pitchClamp(ball.x,3,97),
         y:pitchClamp(ball.y,3,59)},time,time+2200);
       return;
     }
     if (event.kind==="throw_in") {
-      const spot={x:pitchClamp(ball.x,7,93),y:ball.y<31 ? .7 : 61.3};
-      startRestart("throwIn",event.side,spot,time,time+1400);
+      if (throwExit?.event.id!==event.id) prepareThrowExit(event,time,action.at);
       return;
     }
     if (["direct_free_kick","penalty_awarded"].includes(event.kind)) {
       const following=cue?.event;
-      if (following?.side===event.side && following.minute===event.minute && following.restart) {
-        prepareDirectShot(following,time,Math.max(time+550,cue.at),event.id);
+      const kind=event.kind==="penalty_awarded" ? "penalty" : "free_kick";
+      if (following?.side===event.side && following.minute===event.minute && following.restart===kind) {
+        prepareDirectShot(following,time,cue.at-shotFlightTime);
       }
       return;
     }
@@ -275,7 +285,7 @@ function createLiveMovement() {
       }
       return;
     }
-    if (isPenalty(event)) {
+    if (isShootoutKick(event)) {
       if (firedShot!==event.id && restart?.event?.id!==event.id) {
         preparePenalty(action,time,time+1700);
       }
@@ -299,8 +309,8 @@ function createLiveMovement() {
   }
 
   function shoot(event,time,duration,keeper) {
-    const penalty=isPenalty(event);
-    const dir=penalty ? 1 : pitchDirection(event.side);
+    const shootout=isShootoutKick(event);
+    const dir=shootout ? 1 : pitchDirection(event.side);
     firedShot=event.id;
     const goal=event.kind==="goal" || event.kind==="penalty_scored";
     const saved=event.kind==="save" && keeper;
@@ -308,9 +318,9 @@ function createLiveMovement() {
       x:50+dir*(goal?51.5:52),
       y:goal ? (ball.y<=31?35:27) : event.kind==="wide"?43:event.kind==="post"?26:39,
     };
-    shot={side:event.side,shooter:event.player_id,keeper:keeper?.id,finish,kind:event.kind,penalty,
+    shot={side:event.side,shooter:event.player_id,keeper:keeper?.id,finish,kind:event.kind,shootout,
       launchedAt:time,reactUntil:time+duration+(goal?1200:550),
-      restartAt:penalty ? null : time+duration+(goal?420:230)};
+      restartAt:shootout ? null : time+duration+(goal?420:230)};
     send(saved ? keeper : null,time,duration,finish);
   }
 
@@ -357,15 +367,27 @@ function createLiveMovement() {
   function restartTargets(kind,side,spot,taker,receiver,keeper) {
     const targets=new Map();
     const dir=pitchDirection(side);
-    if (kind==="penalty" || kind==="matchPenalty") {
+    if (kind==="penalty") {
       const waiting=[...players.values()].filter(p=>p!==taker && p!==keeper);
       waiting.forEach((p,i)=>{
         const angle=2*Math.PI*i/waiting.length, radius=i%2===0?7:4.8;
         targets.set(p.id,{x:50+radius*Math.cos(angle),y:31+radius*Math.sin(angle)});
       });
-      const direction=kind==="penalty" ? 1 : dir;
-      if (taker) targets.set(taker.id,{x:spot.x-direction*1.1,y:31});
-      if (keeper) targets.set(keeper.id,{x:50+direction*49,y:31});
+      if (taker) targets.set(taker.id,{x:spot.x-1.1,y:31});
+      if (keeper) targets.set(keeper.id,{x:99,y:31});
+      return targets;
+    }
+    if (kind==="matchPenalty") {
+      for (const team of [side,pitchOther(side)]) {
+        const waiting=sidePlayers(team).filter(p=>p!==taker && p.position!=="GK")
+          .sort((a,b)=>a.base.y-b.base.y);
+        const depth=team===side ? 26 : 30;
+        waiting.forEach((p,i)=>targets.set(p.id,{
+          x:50+dir*(depth-(i%2)*1.5),y:10+42*(i+.5)/waiting.length,
+        }));
+      }
+      if (taker) targets.set(taker.id,{x:spot.x-dir*1.1,y:31});
+      if (keeper) targets.set(keeper.id,{x:50+dir*49,y:31});
       return targets;
     }
     if (kind==="kickoff") {
@@ -435,7 +457,9 @@ function createLiveMovement() {
     return targets;
   }
 
-  function startRestart(kind,side,spot,time,kickAt,{event=null,taker=null,receiver=null,keeper=null}={}) {
+  function startRestart(kind,side,spot,time,kickAt,{
+    event=null,taker=null,receiver=null,keeper=null,hold=null,placeAt=time,
+  }={}) {
     const kicker=taker ?? closest(side,spot,p=>p.position!=="GK") ?? closest(side,spot);
     const targets=restartTargets(kind,side,spot,kicker,receiver,keeper);
     const runs=new Map();
@@ -446,8 +470,9 @@ function createLiveMovement() {
       runs.set(id,{from:{x:player.x,y:player.y},target,start:time+delay,
         end:kickAt-Math.min(320,spread*.16)+(player===kicker?90:0)});
     }
-    restart={kind,side,event,kickAt,taker:kicker?.id,receiver:receiver?.id,keeper:keeper?.id,runs};
-    ball={...spot};
+    const placement=hold ? {spot,at:placeAt} : null;
+    restart={kind,side,event,kickAt,taker:kicker?.id,receiver:receiver?.id,keeper:keeper?.id,runs,placement};
+    ball={...(hold ?? spot)};
     flight=holder=shot=pendingShot=null;
   }
 
@@ -470,15 +495,28 @@ function createLiveMovement() {
     startRestart("penalty",event.side,spot,time,kickAt,{event,taker,keeper});
   }
 
-  function prepareDirectShot(event,time,kickAt,signalId=null) {
+  function penaltyFoulPoint(side) {
+    return {x:50+pitchDirection(side)*38,y:25};
+  }
+
+  function prepareDirectShot(event,time,kickAt,{hold=null,placeAt=time}={}) {
+    if (restart?.event?.id===event.id || firedShot===event.id) return;
     const dir=pitchDirection(event.side), penalty=event.restart==="penalty";
     const spot={x:50+dir*(penalty?40:26),y:penalty?31:26};
     const taker=players.get(event.player_id);
     const keeper=players.get(event.other_player_id) ??
       closest(pitchOther(event.side),spot,p=>p.position==="GK");
-    startRestart(penalty?"matchPenalty":"directFreeKick",event.side,spot,time,kickAt,
-      {event,taker,keeper});
-    if (signalId) seenAction=signalId;
+    startRestart(penalty?"matchPenalty":"directFreeKick",event.side,spot,time,Math.max(time+550,kickAt),
+      {event,taker,keeper,hold,placeAt});
+  }
+
+  function prepareThrowExit(event,time,at) {
+    const x=pitchClamp(ball.x+pitchDirection(pitchOther(event.side))*4,7,93);
+    const near=ball.y<31;
+    const duration=Math.max(320,at-time-180);
+    throwExit={event,at:Math.max(at+140,time+duration+140),spot:{x,y:near?-.35:62.35}};
+    restart=pendingShot=shot=null;
+    send(null,time,duration,{x,y:near?-2.4:64.4});
   }
 
   function afterShot(time,cue) {
@@ -499,6 +537,10 @@ function createLiveMovement() {
 
   function advanceRestart(time,homeShare) {
     const {kind,side,event,kickAt,runs}=restart;
+    if (restart.placement && time>=restart.placement.at) {
+      ball={...restart.placement.spot};
+      restart.placement=null;
+    }
     const taker=players.get(restart.taker);
     for (const [id,{from,target,start,end}] of runs) {
       const p=players.get(id);
@@ -528,7 +570,7 @@ function createLiveMovement() {
     if (reset) {
       players.clear();
       ball={...pitchCenter};
-      holder=lastHolder=flight=restart=pendingShot=shot=null;
+      holder=lastHolder=flight=restart=pendingShot=shot=throwExit=null;
       moveIndex=0;
       seenAction=firedShot=null;
       nextPass=stintUntil=time;
@@ -545,14 +587,14 @@ function createLiveMovement() {
       }
       slot++;
     }
-    const point=restart || shot ? null : targetPoint(cue);
+    const point=restart || shot || throwExit ? null : targetPoint(cue);
     const {runner,keeper}=actors(cue,point);
     if (!restart) {
       movePlayers(dt,formation,point,runner,keeper,active,time,cue);
     }
     if (!active) {
       if (["half_time","extra_break","extra_half_time"].includes(phase)) {
-        flight=holder=restart=pendingShot=shot=null;
+        flight=holder=restart=pendingShot=shot=throwExit=null;
       }
       return {players,ball,holder};
     }
@@ -560,10 +602,21 @@ function createLiveMovement() {
 
     finishAction(action,time,homeShare,cue);
     afterShot(time,cue);
-    if (!restart && (!shot || (shot.penalty && !flight)) && cue?.event.side) {
+    if (!restart && !shot && !flight && !pendingShot && !throwExit &&
+        cue?.event.kind==="throw_in" && cue.at-time<=1500) {
+      prepareThrowExit(cue.event,time,cue.at);
+    }
+    if (throwExit) {
+      if (flight || time<throwExit.at) return {players,ball,holder};
+      startRestart("throwIn",throwExit.event.side,throwExit.spot,time,time+1400);
+      throwExit=null;
+    }
+    if (!restart && (!shot || (shot.shootout && !flight)) && cue?.event.side) {
       const remaining=cue.at-time;
-      if (isPenalty(cue.event) && remaining<=3000 && cue.event.id!==firedShot) {
+      if (isShootoutKick(cue.event) && remaining<=3000 && cue.event.id!==firedShot) {
         preparePenalty(cue,time,Math.max(time+500,cue.at-shotFlightTime));
+      } else if (cue.event.restart && remaining<=2000) {
+        prepareDirectShot(cue.event,time,cue.at-shotFlightTime);
       } else if (cue.event.kind==="corner" && remaining<=2500) {
         prepareCorner(cue,time,Math.max(time+950,cue.at),cue.following);
       }
@@ -585,7 +638,8 @@ function createLiveMovement() {
     }
 
     if (runner && point) {
-      playBuildup(cue,time,runner,keeper);
+      if (cue.penaltyFoul) buildToTouch(time,cue.at-200,runner);
+      else playBuildup(cue,time,runner,keeper);
       return {players,ball,holder};
     }
     if (shot || flight || phase==="penalties") return {players,ball,holder};

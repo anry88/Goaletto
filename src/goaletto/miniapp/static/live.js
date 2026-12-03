@@ -19,7 +19,7 @@ const liveWords = {
     field:"Схема поля и положения игроков",
     penaltyGoal:"Гол с пенальти", freeKickGoal:"Гол со штрафного",
     events:{goal:"Гол", save:"Сейв", wide:"Удар мимо", post:"Удар в каркас",
-      throw_in:"Вбрасывание из аута", direct_free_kick:"Прямой штрафной",
+      throw_in:"Аут", direct_free_kick:"Прямой штрафной",
       penalty_awarded:"Назначен пенальти", interception:"Перехват", corner:"Угловой", foul:"Фол", yellow:"Жёлтая карточка",
       red:"Удаление", injury:"Травма", substitution:"Замена", automatic_substitution:"Замена после травмы",
       replacement_unavailable:"Игрок покинул поле", emergency_goalkeeper:"Новый вратарь",
@@ -232,14 +232,28 @@ function nextPitchCue(session,now) {
       const event=frame.events[j], at=frame.from+event.offset_ms;
       if (at<now || at>cutoff || !pitchCues.has(event.kind)) continue;
       const next=frame.events[j+1];
-      const restart=["corner","direct_free_kick","penalty_awarded"].includes(event.kind);
-      const following=restart && next?.side===event.side && next.minute===event.minute &&
-        (liveShotEvents.has(next.kind) || next.kind==="interception")
-        ? next : null;
-      return {event,at,following};
+      const samePlay=next && next.side===event.side && next.minute===event.minute;
+      const direct=event.kind==="penalty_awarded" ? "penalty"
+        : event.kind==="direct_free_kick" ? "free_kick" : null;
+      const following=samePlay && (
+        (direct && next.restart===direct && liveShotEvents.has(next.kind)) ||
+        (event.kind==="corner" && (liveShotEvents.has(next.kind) || next.kind==="interception"))
+      ) ? next : null;
+      const penaltyFoul=event.kind==="foul" ? penaltyAfterFoul(frame.events,j) : null;
+      return {event,at,following,followingAt:following ? frame.from+following.offset_ms : null,penaltyFoul};
     }
   }
   return null;
+}
+
+function penaltyAfterFoul(events,index) {
+  const foul=events[index];
+  let next=index+1;
+  while (["yellow","red","emergency_goalkeeper"].includes(events[next]?.kind)) next++;
+  const award=events[next], kick=events[next+1];
+  return award?.kind==="penalty_awarded" && award.minute===foul.minute &&
+    award.side===pitchOther(foul.side) && kick?.restart==="penalty" &&
+    kick.side===award.side && kick.minute===award.minute ? kick : null;
 }
 
 function viewedPossession(session) {
