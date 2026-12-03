@@ -42,6 +42,7 @@ END_PHASES = {
     "full_time": "full_time",
     "match_abandoned": "abandoned",
 }
+COMMAND_EVENTS = frozenset({"substitution", "tactic", "instruction", "mentality"})
 PUBLIC_EVENTS = frozenset(
     {
         *END_PHASES,
@@ -54,6 +55,9 @@ PUBLIC_EVENTS = frozenset(
         "post",
         "interception",
         "corner",
+        "throw_in",
+        "direct_free_kick",
+        "penalty_awarded",
         "foul",
         "yellow",
         "red",
@@ -99,7 +103,7 @@ def _events(
     for i, event in enumerate(public):
         kind, minute = event["kind"], event["minute"]
         seen[minute] += 1
-        if not duration:
+        if not duration or (minute == minute_start and kind in COMMAND_EVENTS):
             offset = 0
         elif kind in END_PHASES:
             offset = duration * 1000
@@ -123,6 +127,11 @@ def _events(
                 row[key.removesuffix("_id") + "_name"] = names[person]
         if event.get("side") == own_side and kind in {"tactic", "instruction", "mentality"}:
             row["detail"] = event.get("detail")
+        if kind in {"goal", "save", "wide", "post"} and event.get("detail") in {
+            "free_kick",
+            "penalty",
+        }:
+            row["restart"] = event["detail"]
         result.append(row)
     return result
 

@@ -17,8 +17,10 @@ const liveWords = {
     extra_second_half:"Дополнительное время", penalties:"Серия пенальти",
     full_time:"Матч завершён", abandoned:"Матч прерван", replay:"Повтор матча",
     field:"Схема поля и положения игроков",
+    penaltyGoal:"Гол с пенальти", freeKickGoal:"Гол со штрафного",
     events:{goal:"Гол", save:"Сейв", wide:"Удар мимо", post:"Удар в каркас",
-      interception:"Перехват", corner:"Угловой", foul:"Фол", yellow:"Жёлтая карточка",
+      throw_in:"Вбрасывание из аута", direct_free_kick:"Прямой штрафной",
+      penalty_awarded:"Назначен пенальти", interception:"Перехват", corner:"Угловой", foul:"Фол", yellow:"Жёлтая карточка",
       red:"Удаление", injury:"Травма", substitution:"Замена", automatic_substitution:"Замена после травмы",
       replacement_unavailable:"Игрок покинул поле", emergency_goalkeeper:"Новый вратарь",
       tactic:"Изменена тактика", instruction:"Изменено указание", mentality:"Изменён настрой",
@@ -39,8 +41,10 @@ const liveWords = {
     extra_second_half:"Extra time", penalties:"Penalty shootout",
     full_time:"Full-time", abandoned:"Match abandoned", replay:"Match replay",
     field:"Pitch diagram and player positions",
+    penaltyGoal:"Penalty goal", freeKickGoal:"Free-kick goal",
     events:{goal:"Goal", save:"Save", wide:"Shot wide", post:"Off the woodwork",
-      interception:"Interception", corner:"Corner", foul:"Foul", yellow:"Yellow card",
+      throw_in:"Throw-in", direct_free_kick:"Direct free kick",
+      penalty_awarded:"Penalty awarded", interception:"Interception", corner:"Corner", foul:"Foul", yellow:"Yellow card",
       red:"Sent off", injury:"Injury", substitution:"Substitution", automatic_substitution:"Injury substitution",
       replacement_unavailable:"Player leaves the pitch", emergency_goalkeeper:"New goalkeeper",
       tactic:"Tactics changed", instruction:"Instruction changed", mentality:"Mentality changed",
@@ -130,7 +134,9 @@ function stopLiveMatch() {
 
 function liveText(data, event) {
   const words = liveWords[locale];
-  const label = words.events[event.kind];
+  const label = event.kind === "goal" && event.restart === "penalty" ? words.penaltyGoal
+    : event.kind === "goal" && event.restart === "free_kick" ? words.freeKickGoal
+    : words.events[event.kind];
   if (!label) return "";
   const defending = ["save","interception"].includes(event.kind);
   const side = defending ? (event.side === "home" ? "away" : "home") : event.side;
@@ -226,8 +232,9 @@ function nextPitchCue(session,now) {
       const event=frame.events[j], at=frame.from+event.offset_ms;
       if (at<now || at>cutoff || !pitchCues.has(event.kind)) continue;
       const next=frame.events[j+1];
-      const following=event.kind==="corner" && next?.side===event.side &&
-        next.minute===event.minute && (liveShotEvents.has(next.kind) || next.kind==="interception")
+      const restart=["corner","direct_free_kick","penalty_awarded"].includes(event.kind);
+      const following=restart && next?.side===event.side && next.minute===event.minute &&
+        (liveShotEvents.has(next.kind) || next.kind==="interception")
         ? next : null;
       return {event,at,following};
     }

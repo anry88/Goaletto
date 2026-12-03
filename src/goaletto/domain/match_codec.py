@@ -11,8 +11,9 @@ from goaletto.domain.knockout import KnockoutTie, MatchResult, PenaltyKick, Pena
 from goaletto.domain.knockout_match import KnockoutContext
 from goaletto.domain.match_engine import validate_state
 from goaletto.domain.match_types import (
+    BALL_PLAY_ENGINE_VERSION,
     COACH_ENGINES,
-    INJURY_COVER_ENGINE_VERSION,
+    INJURY_COVER_ENGINES,
     KNOCKOUT_ENGINES,
     POSITIONAL_ENGINES,
     CoachSnapshot,
@@ -26,6 +27,7 @@ from goaletto.domain.match_types import (
     PlayerCondition,
     PlayerInstruction,
     PlayerSnapshot,
+    Side,
     Tactic,
     TeamSnapshot,
     TeamState,
@@ -147,7 +149,9 @@ def state_document(state: MatchState) -> dict[str, Any]:
         raise ValueError("Unsupported checkpoint value")
 
     result: dict[str, Any] = json.loads(json.dumps(asdict(state), default=encode))
-    if state.engine_version != INJURY_COVER_ENGINE_VERSION:
+    if state.engine_version != BALL_PLAY_ENGINE_VERSION:
+        del result["ball_side"]
+    if state.engine_version not in INJURY_COVER_ENGINES:
         for side in ("home", "away"):
             del result[side]["injury_vacancies"]
     if state.engine_version not in POSITIONAL_ENGINES:
@@ -190,7 +194,13 @@ def restore_state(value: str | dict[str, Any]) -> MatchState:
             if "knockout" in raw:
                 raise ValueError("Historic checkpoint contains knockout fields")
             raw = dict(raw, knockout=None)
+        if isinstance(raw, dict) and raw.get("engine_version") != BALL_PLAY_ENGINE_VERSION:
+            if "ball_side" in raw:
+                raise ValueError("Historic checkpoint contains ball possession")
+            raw = dict(raw, ball_side=None)
         data = _record(raw, MatchState)
+        if data["engine_version"] == BALL_PLAY_ENGINE_VERSION:
+            data["ball_side"] = Side(data["ball_side"])
         if data["engine_version"] in KNOCKOUT_ENGINES and data["knockout"] is not None:
             k = _record(data["knockout"], KnockoutContext)
             k["tie_id"] = _uuid(k["tie_id"])
@@ -220,7 +230,7 @@ def restore_state(value: str | dict[str, Any]) -> MatchState:
         legacy = data["engine_version"] == "regulation-v1"
         coaching = data["engine_version"] in COACH_ENGINES
         positional = data["engine_version"] in POSITIONAL_ENGINES
-        injury_cover = data["engine_version"] == INJURY_COVER_ENGINE_VERSION
+        injury_cover = data["engine_version"] in INJURY_COVER_ENGINES
         for side in ("home", "away"):
             data[side] = _team(
                 data[side],

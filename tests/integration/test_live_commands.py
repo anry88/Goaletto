@@ -16,7 +16,7 @@ from goaletto.application.live_commands import (
     load_live_screen,
 )
 from goaletto.domain.match_codec import restore_state
-from goaletto.domain.match_types import EnginePolicy, Side
+from goaletto.domain.match_types import BALL_PLAY_ENGINE_VERSION, EnginePolicy, Side
 from goaletto.infrastructure.models import (
     AcceptedCommand,
     Club,
@@ -279,7 +279,7 @@ async def test_injured_vacancy_can_be_filled_by_a_real_live_command(sessions, mo
         ),
     )
     actor, fixture_id, _, screen = await live(sessions)
-    assert screen.state.engine_version == "regulation-v9"
+    assert screen.state.engine_version == BALL_PLAY_ENGINE_VERSION
     committed_at = await job(sessions, "match.tick", fixture_id, 1)
     now = committed_at + timedelta(seconds=1)
     async with sessions.begin() as session:
@@ -323,6 +323,7 @@ async def test_real_dispatcher_live_controls_ack_before_commit_and_show_applied(
     from aiogram import Bot
     from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
+    from goaletto.application import live_commands
     from goaletto.bot import live_router
     from goaletto.bot.live_views import callback
     from goaletto.bot.main import build_dispatcher
@@ -330,12 +331,15 @@ async def test_real_dispatcher_live_controls_ack_before_commit_and_show_applied(
 
     actor, fixture_id, at, screen = await live(sessions)
 
+    now = at
+
     class Time(datetime):
         @classmethod
         def now(cls, tz=None):
-            return at
+            return now
 
     monkeypatch.setattr(live_router, "datetime", Time)
+    monkeypatch.setattr(live_commands, "datetime", Time)
     source = Source(sessions)
     telegram = Telegram(source)
     bot = Bot("123456:FAKE_LOCAL_TEST_TOKEN", session=telegram)
@@ -361,7 +365,7 @@ async def test_real_dispatcher_live_controls_ack_before_commit_and_show_applied(
     from aiogram.methods import AnswerCallbackQuery
 
     assert isinstance(telegram.calls[-2], AnswerCallbackQuery)
-    await job(sessions, "match.tick", fixture_id, 1)
+    now = await job(sessions, "match.tick", fixture_id, 1)
     query = query.model_copy(
         update={"id": "live-refresh-102", "data": "lv:open", "message": telegram.last_message}
     )

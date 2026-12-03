@@ -7,7 +7,7 @@ from uuid import UUID
 from goaletto.application.live_commands import LiveScreen
 from goaletto.domain.match_commands import replacement_candidates
 from goaletto.domain.match_types import (
-    INJURY_COVER_ENGINE_VERSION,
+    INJURY_COVER_ENGINES,
     Instruction,
     Mentality,
     Side,
@@ -90,7 +90,7 @@ def controls_document(screen: LiveScreen) -> dict[str, Any]:
                 continue
             bench = (
                 replacement_candidates(team, slot.position)
-                if state.engine_version == INJURY_COVER_ENGINE_VERSION
+                if state.engine_version in INJURY_COVER_ENGINES
                 else tuple(
                     p
                     for p in team.bench

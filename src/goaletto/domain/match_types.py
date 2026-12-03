@@ -20,7 +20,9 @@ EXPERIENCE_ENGINE_VERSION = "regulation-v6"
 BOUNDED_EXPERIENCE_ENGINE_VERSION = "regulation-v7"
 FORM_ONLY_ENGINE_VERSION = "regulation-v8"
 INJURY_COVER_ENGINE_VERSION = "regulation-v9"
-FORM_ONLY_ENGINES = frozenset({FORM_ONLY_ENGINE_VERSION, INJURY_COVER_ENGINE_VERSION})
+BALL_PLAY_ENGINE_VERSION = "regulation-v10"
+INJURY_COVER_ENGINES = frozenset({INJURY_COVER_ENGINE_VERSION, BALL_PLAY_ENGINE_VERSION})
+FORM_ONLY_ENGINES = frozenset({FORM_ONLY_ENGINE_VERSION, *INJURY_COVER_ENGINES})
 BOUNDED_EXPERIENCE_ENGINES = frozenset({BOUNDED_EXPERIENCE_ENGINE_VERSION, *FORM_ONLY_ENGINES})
 PERCENT_EXPERIENCE_ENGINES = frozenset({EXPERIENCE_ENGINE_VERSION, *BOUNDED_EXPERIENCE_ENGINES})
 POSITIONAL_ENGINES = frozenset({POSITION_ENGINE_VERSION, *PERCENT_EXPERIENCE_ENGINES})
@@ -252,6 +254,7 @@ class EnginePolicy:
             "match-policy-v7",
             "match-policy-v8",
             "match-policy-v9",
+            "match-policy-v10",
         }:
             raise ValueError("Unsupported policy")
         if self.version == "match-policy-v1" and (
@@ -371,6 +374,7 @@ class MatchState:
     engine_version: str = ENGINE_VERSION
     termination_reason: str | None = None
     knockout: KnockoutContext | None = None
+    ball_side: Side | None = None
 
 
 @dataclass(frozen=True)

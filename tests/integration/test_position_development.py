@@ -12,6 +12,7 @@ from goaletto.application.results import finalize_result
 from goaletto.application.training import apply_training, load_training
 from goaletto.application.training_staff import LEGACY_POLICY, training_staff
 from goaletto.bot.history_cards import report_view
+from goaletto.domain.match_types import BALL_PLAY_ENGINE_VERSION
 from goaletto.domain.training import Focus, available_focus
 from goaletto.infrastructure.models import (
     LineupSlot,
@@ -108,7 +109,7 @@ async def test_match_rewards_actual_position_and_report_excludes_opponent(sessio
     fixture, at = await start_fixture(sessions, club)
     final = await completed_checkpoint(sessions, fixture, at)
     async with sessions.begin() as session:
-        assert final.engine_version == "regulation-v9"
+        assert final.engine_version == BALL_PLAY_ENGINE_VERSION
         await finalize_result(session, fixture, at + timedelta(hours=1))
         player = await session.get(Player, person_id)
         receipt = await session.get(MatchDevelopment, final.match_id)

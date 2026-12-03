@@ -11,11 +11,13 @@ from goaletto.domain.knockout_match import KnockoutContext
 from goaletto.domain.match_commands import apply_commands, replacement_candidates, substitute
 from goaletto.domain.match_ratings import SectorRatings, effective_skill, sector_ratings
 from goaletto.domain.match_types import (
+    BALL_PLAY_ENGINE_VERSION,
     BOUNDED_EXPERIENCE_ENGINES,
     COACH_ENGINES,
     ENGINE_VERSION,
     FORM_ONLY_ENGINES,
     INJURY_COVER_ENGINE_VERSION,
+    INJURY_COVER_ENGINES,
     KNOCKOUT_ENGINE_VERSION,
     KNOCKOUT_ENGINES,
     LIVE_ENGINE_VERSION,
@@ -47,6 +49,11 @@ def validate_state(state: MatchState) -> None:
         *COACH_ENGINES,
     }:
         raise ValueError("Unsupported engine version; never replay with another implementation")
+    if state.engine_version == BALL_PLAY_ENGINE_VERSION:
+        if not isinstance(state.ball_side, Side):
+            raise ValueError("Current match must have a ball holder")
+    elif state.ball_side is not None:
+        raise ValueError("Historical match has no ball holder")
     expected_policy = "match-policy-" + state.engine_version.removeprefix("regulation-")
     if state.policy.version != expected_policy:
         raise ValueError("Engine and policy versions disagree")
@@ -199,7 +206,7 @@ def validate_state(state: MatchState) -> None:
         if team.injury_vacancies:
             vacancy_ids = {s.player_id for s in team.injury_vacancies}
             if (
-                state.engine_version != INJURY_COVER_ENGINE_VERSION
+                state.engine_version not in INJURY_COVER_ENGINES
                 or len(vacancy_ids) != len(team.injury_vacancies)
                 or len(team.lineup) + len(vacancy_ids) > 11
                 or (team.lineup and any(s.position == "GK" for s in team.injury_vacancies))
@@ -353,14 +360,21 @@ def start_match(
         crowd,
         engine_version=engine_version,
         knockout=knockout,
+        ball_side=Side.HOME if engine_version == BALL_PLAY_ENGINE_VERSION else None,
     )
     validate_state(state)
     return state
 
 
 def _random(state: MatchState, tick: int, label: str) -> Random:
+    # V10 keeps the V9 random streams for existing decisions, including discipline and injuries.
+    version = (
+        INJURY_COVER_ENGINE_VERSION
+        if state.engine_version == BALL_PLAY_ENGINE_VERSION
+        else state.engine_version
+    )
     digest = hashlib.sha256(
-        f"{state.engine_version}:{state.match_id}:{state.seed}:{tick}:{label}".encode()
+        f"{version}:{state.match_id}:{state.seed}:{tick}:{label}".encode()
     ).digest()
     return Random(int.from_bytes(digest, "big"))
 
@@ -482,7 +496,11 @@ def start_second_half(state: MatchState, commands: tuple[MatchCommand, ...] = ()
             ),
         )
         state = _with_team(state, side, team)
-    state = replace(state, phase=MatchPhase.SECOND_HALF)
+    state = replace(
+        state,
+        phase=MatchPhase.SECOND_HALF,
+        ball_side=Side.AWAY if state.ball_side is not None else None,
+    )
     events.append(
         MatchEvent(uuid5(state.match_id, "second-half:start"), "second_half_started", 15, 45)
     )
@@ -512,6 +530,8 @@ def advance_tick(
     state, accepted, rejected = apply_commands(state, commands, tick=tick_number, halftime=False)
     events = _command_events(state, accepted, tick_number, state.game_minute, f"tick:{tick_number}")
     minute = state.game_minute
+    ball_play = state.engine_version == BALL_PLAY_ENGINE_VERSION
+    ball_side = state.ball_side
 
     def emit(
         kind: str,
@@ -563,8 +583,10 @@ def advance_tick(
         )
         return ensure_goalkeeper(team, side)
 
-    def chance(side: Side, rng: Random, *, set_piece: bool = False) -> None:
-        nonlocal state
+    def chance(side: Side, rng: Random, restart: str | None = None) -> None:
+        nonlocal state, ball_side
+        set_piece = restart is not None
+        direct = restart in {"free_kick", "penalty"}
         attacking, defending = _team(state, side), _team(state, side.opponent)
         attack_rates, defence_rates = (
             sector_ratings(attacking, state.policy),
@@ -628,7 +650,11 @@ def advance_tick(
             )
             attack = (attack + taker_rating * 2) // 2
         assister = None
-        if state.engine_version in POSITIONAL_ENGINES and rng.randrange(10000) < 7500:
+        if (
+            not direct
+            and state.engine_version in POSITIONAL_ENGINES
+            and rng.randrange(10000) < 7500
+        ):
             creators = [slot for slot in candidates if slot.player_id != shooter.player_id]
             weights = [
                 max(
@@ -661,25 +687,60 @@ def advance_tick(
         defence_power = defence * rng.randint(8000, 12000)
         outcome: str
         defender_id = next((s.player_id for s in defending.lineup if s.position == "GK"), None)
-        if attack_power <= defence_power:
+        if restart == "penalty":
+            emit("penalty_awarded", side, shooter.player_id, defender_id)
+        elif restart == "free_kick":
+            emit("direct_free_kick", side, shooter.player_id, defender_id)
+        quality_bps = (attack_power - defence_power) * 10000 // attack_power
+        if ball_play:
+            # Some pressured attempts get through. Direct restarts always produce a shot.
+            blocked = (
+                not direct
+                and quality_bps <= 0
+                and (rng.randrange(10000) < min(9000, 1900 - quality_bps // 2))
+            )
+        else:
+            blocked = attack_power <= defence_power
+        if blocked:
             defending = replace(_stat(defending, interceptions=1), counter_ready=True)
             outcome = "interception"
         else:
             attacking = _stat(attacking, shots=1)
             accuracy = rng.randrange(10000)
             miss_threshold = 1300
+            post_threshold = 1600
+            if ball_play:
+                miss_threshold = (
+                    1200
+                    if restart == "penalty"
+                    else 4600
+                    if restart == "free_kick"
+                    else max(3200, min(7900, 5200 - quality_bps // 2))
+                )
             if instructions.get(shooter.player_id) == Instruction.LONG_SHOTS and not set_piece:
                 miss_threshold += state.policy.long_shot_extra_miss_bps
+            if ball_play:
+                post_threshold = miss_threshold + 350
             if accuracy < miss_threshold:
                 outcome = "wide"
-            elif accuracy < 1600:
+            elif accuracy < post_threshold:
                 outcome = "post"
             else:
                 attacking = _stat(attacking, on_target=1)
-                quality_bps = (attack_power - defence_power) * 10000 // attack_power
-                save_bps = max(
-                    2000, min(9700, 4500 + defence_rates.goalkeeper // 4 - quality_bps // 8)
-                )
+                if restart == "penalty":
+                    save_bps = max(
+                        1000, min(4200, 1700 + (defence_rates.goalkeeper - taker_rating) // 4)
+                    )
+                elif ball_play:
+                    save_bps = max(
+                        6100, min(9800, 7400 + defence_rates.goalkeeper // 5 - quality_bps // 6)
+                    )
+                    if quality_bps <= 0 and not direct:
+                        save_bps = max(9000, save_bps)
+                else:
+                    save_bps = max(
+                        2000, min(9700, 4500 + defence_rates.goalkeeper // 4 - quality_bps // 8)
+                    )
                 if rng.randrange(10000) < save_bps:
                     defending = _stat(defending, saves=1)
                     if defender_id is not None:
@@ -697,9 +758,11 @@ def advance_tick(
             side,
             shooter.player_id,
             defender_id,
-            "corner" if set_piece else sector,
+            restart or sector,
             assist=assister if outcome == "goal" else None,
         )
+        if ball_play:
+            ball_side = side.opponent
         if (
             not set_piece
             and outcome in {"interception", "save", "post"}
@@ -707,7 +770,7 @@ def advance_tick(
         ):
             state = _with_team(state, side, _stat(_team(state, side), corners=1))
             emit("corner", side)
-            chance(side, rng, set_piece=True)  # At most one extra chance; no recursive corners.
+            chance(side, rng, "corner")  # At most one extra chance; no recursive corners.
 
     initial_possession = _possession(
         sector_ratings(state.home, state.policy), sector_ratings(state.away, state.policy)
@@ -718,6 +781,8 @@ def advance_tick(
     chance_minutes = [
         _random(state, tick_number, f"chance-minute:{i}").randint(1, 3) for i in range(count)
     ]
+    if ball_play and _random(state, tick_number, "extra-chance").randrange(10000) < 3300:
+        chance_minutes.append(_random(state, tick_number, "extra-chance-minute").randint(1, 3))
     incidents: dict[Side, list[tuple[int, str]]] = {side: [] for side in Side}
     for side in Side:
         team = _team(state, side)
@@ -738,15 +803,33 @@ def advance_tick(
         injury_rate = min(10000, state.policy.injury_bps * intensity * fatigue // 10000**2)
         if rng.randrange(10000) < injury_rate:
             incidents[side].append((rng.randint(1, 3), "injury"))
+    played_spells = home_spells = 0
+
+    def play_spells(until: int, rng: Random, home_weight: int) -> None:
+        nonlocal ball_side, played_spells, home_spells
+        assert ball_side is not None
+        while played_spells < until:
+            home_spells += ball_side == Side.HOME
+            played_spells += 1
+            if rng.randrange(10000) < 4600:
+                ball_side = Side.HOME if rng.randrange(10000) < home_weight else Side.AWAY
+
     home_possession: list[int] = []
     for step in range(1, 4):
         minute = state.tick * 3 + step
         possession = _possession(
             sector_ratings(state.home, state.policy), sector_ratings(state.away, state.policy)
         )
-        home_possession.append(possession)
-        state = _with_team(state, Side.HOME, _stat(state.home, possession_units=possession))
-        state = _with_team(state, Side.AWAY, _stat(state.away, possession_units=10000 - possession))
+        spell_rng = _random(state, tick_number, f"ball:{step}") if ball_play else None
+        played_spells = home_spells = 0
+
+        if spell_rng is not None:
+            play_spells(3, spell_rng, possession)
+            if spell_rng.randrange(10000) < 650:
+                assert ball_side is not None
+                ball_side = ball_side.opponent
+                emit("throw_in", ball_side)
+            play_spells(4, spell_rng, possession)
         for side in Side:
             team = _team(state, side)
             players = {p.id: p for p in team.snapshot.players}
@@ -780,7 +863,12 @@ def advance_tick(
                     if rng.randrange(home_weight + away_weight) < home_weight
                     else Side.AWAY
                 )
+                if spell_rng is not None:
+                    ball_side = side
+                    play_spells(min(8, played_spells + 1), spell_rng, possession)
                 chance(side, rng)
+        if spell_rng is not None:
+            play_spells(8, spell_rng, possession)
         for side in Side:
             for incident_index, (incident_minute, kind) in enumerate(incidents[side]):
                 if incident_minute != step:
@@ -794,7 +882,7 @@ def advance_tick(
                     team = _condition(team, player_id, injured=True)
                     emit("injury", side, player_id)
                     replacement = None
-                    injury_cover = state.engine_version == INJURY_COVER_ENGINE_VERSION
+                    injury_cover = state.engine_version in INJURY_COVER_ENGINES
                     if team.snapshot.automatic_injury_substitutions and injury_cover:
                         replacement = next(iter(replacement_candidates(team, slot.position)), None)
                     elif team.snapshot.automatic_injury_substitutions:
@@ -864,6 +952,20 @@ def advance_tick(
                         team = remove(team, player_id, side)
                         emit("red", side, player_id, detail="direct_red")
                 state = _with_team(state, side, team)
+                if spell_rng is not None and kind != "injury":
+                    ball_side = side.opponent
+                    restart_rng = _random(state, tick_number, f"foul-location:{side}:{step}")
+                    location = restart_rng.randrange(10000)
+                    if location < 130:
+                        chance(ball_side, restart_rng, "penalty")
+                    elif location < 1550:
+                        chance(ball_side, restart_rng, "free_kick")
+        if spell_rng is not None:
+            play_spells(10, spell_rng, possession)
+            possession = home_spells * 1000
+        home_possession.append(possession)
+        state = _with_team(state, Side.HOME, _stat(state.home, possession_units=possession))
+        state = _with_team(state, Side.AWAY, _stat(state.away, possession_units=10000 - possession))
         if min(len(state.home.lineup), len(state.away.lineup)) < state.policy.minimum_players:
             state = replace(
                 state, phase=MatchPhase.ABANDONED, termination_reason="insufficient_players"
@@ -881,7 +983,7 @@ def advance_tick(
             if tick_number in (30, 40)
             else phase
         )
-    state = replace(state, tick=tick_number, game_minute=minute, phase=phase)
+    state = replace(state, tick=tick_number, game_minute=minute, phase=phase, ball_side=ball_side)
     if state.knockout and tick_number in (30, 40) and phase != MatchPhase.ABANDONED:
         from goaletto.domain.knockout_match import complete_segment
 
