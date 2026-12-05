@@ -233,6 +233,80 @@ h1 {
   margin-top: 1rem;
 }
 
+.home-live {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 1rem;
+  padding: 0.9rem 1rem;
+  color: var(--light);
+  background: var(--moss);
+  border-radius: 0.6rem;
+}
+
+.home-live-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  color: var(--burgundy-dark);
+  background: var(--light);
+}
+
+.live-dot {
+  width: 0.52rem;
+  height: 0.52rem;
+  border-radius: 50%;
+  background: #c82829;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-live[data-status="live"] .live-dot {
+    animation: live-pulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes live-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
+
+.home-live-meta {
+  margin: 0;
+  color: var(--ivory);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.home-live-teams {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-live-button {
+  width: 100%;
+}
+
 .squad-member {
   display: flex;
   align-items: center;

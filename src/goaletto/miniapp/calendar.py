@@ -1,8 +1,10 @@
 """Owned club calendar using the same plans and results as the Telegram bot."""
 
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from goaletto.application.schedule import ScheduleEntry, describe_matches, load_schedule
 from goaletto.domain.kickoff import local_datetime
@@ -58,30 +60,41 @@ async def load_calendar(
     }
 
 
+async def find_active_plan(session: AsyncSession, club_id: UUID) -> FixturePlan | None:
+    """Return the earliest live or paused fixture plan for a club, if any."""
+    plan: FixturePlan | None = await session.scalar(
+        select(FixturePlan)
+        .join(Fixture, Fixture.id == FixturePlan.id)
+        .where(
+            or_(Fixture.home_club_id == club_id, Fixture.away_club_id == club_id),
+            Fixture.status.in_(("live", "paused")),
+        )
+        .order_by(Fixture.scheduled_start_at, Fixture.id)
+        .limit(1)
+    )
+    return plan
+
+
+async def load_active_match(
+    session: AsyncSession, club_id: UUID, zone: str
+) -> dict[str, object] | None:
+    """Describe the club's active live or paused match for Mini App views."""
+    active_plan = await find_active_plan(session, club_id)
+    if active_plan is None:
+        return None
+    (entry,) = await describe_matches(session, club_id, [active_plan])
+    return match_event(entry, zone)
+
+
 async def load_next_match(database: Database, telegram_id: int, now: datetime) -> dict[str, object]:
     async with database.transaction() as session:
         actor = await read_actor(session, telegram_id, now)
         screen = await load_schedule(session, actor, record=False, days_per_page=11)
-        active_plan = await session.scalar(
-            select(FixturePlan)
-            .join(Fixture, Fixture.id == FixturePlan.id)
-            .join(
-                OwnershipPeriod,
-                or_(
-                    Fixture.home_club_id == OwnershipPeriod.club_id,
-                    Fixture.away_club_id == OwnershipPeriod.club_id,
-                ),
-            )
-            .where(
-                OwnershipPeriod.id == screen.ownership_id, Fixture.status.in_(("live", "paused"))
-            )
-            .order_by(Fixture.scheduled_start_at, Fixture.id)
-            .limit(1)
-        )
+        owner = await session.get(OwnershipPeriod, screen.ownership_id)
+        assert owner is not None
+        active_plan = await find_active_plan(session, owner.club_id)
         entry: ScheduleEntry | None
         if active_plan:
-            owner = await session.get(OwnershipPeriod, screen.ownership_id)
-            assert owner is not None
             (current,) = await describe_matches(session, owner.club_id, [active_plan])
             entry = current
         else:

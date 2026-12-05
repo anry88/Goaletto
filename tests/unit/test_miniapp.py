@@ -111,13 +111,119 @@ async def test_home_reads_current_club_without_an_action_receipt():
             "flag": "",
             "ownership_id": str(row.ownership.id),
         },
+        "live_match": None,
     }
     assert not row.added and not row.receipts
     assert row.ownership.last_game_action_at == last_action
     assert row.ownership.expires_at == expires
-    assert await web.load_home(database, TESTER, now=expires) == {"locale": "en", "club": None}
+    assert await web.load_home(database, TESTER, now=expires) == {
+        "locale": "en",
+        "club": None,
+        "live_match": None,
+    }
     row.club.owner_telegram_id = TESTER + 1
-    assert await web.load_home(database, TESTER, now=NOW) == {"locale": "en", "club": None}
+    assert await web.load_home(database, TESTER, now=NOW) == {
+        "locale": "en",
+        "club": None,
+        "live_match": None,
+    }
+
+
+@pytest.mark.parametrize("status", ["live", "paused"])
+async def test_home_returns_active_live_match_without_action_receipt(status):
+    from sqlalchemy.sql.elements import TextClause
+
+    from goaletto.infrastructure.models import Club, Fixture, FixturePlan, Match
+
+    database = club_database(NOW)
+    row = database.row
+    last_action = row.ownership.last_game_action_at
+    away_id = uuid4()
+    fixture_id = uuid4()
+    plan = FixturePlan(
+        id=fixture_id,
+        competition="league",
+        assigned_day=NOW.date(),
+        round_number=3,
+        home_club_id=row.club.id,
+        away_club_id=away_id,
+        neutral=False,
+        possible_club_ids=[],
+    )
+    fixture = Fixture(
+        id=fixture_id,
+        home_club_id=row.club.id,
+        away_club_id=away_id,
+        scheduled_start_at=NOW - timedelta(minutes=10),
+        actual_start_at=NOW - timedelta(minutes=10),
+        status=status,
+    )
+
+    class LiveRows:
+        def __init__(self, values):
+            self._values = values
+
+        def all(self):
+            return self._values
+
+    orig_scalar = row.scalar
+    orig_scalars = row.scalars
+    orig_execute = row.execute
+
+    async def scalar(statement):
+        if not isinstance(statement, TextClause):
+            entity = statement.column_descriptions[0].get("entity")
+            if entity is FixturePlan:
+                return plan
+        return await orig_scalar(statement)
+
+    async def scalars(statement):
+        entity = statement.column_descriptions[0].get("entity")
+        if entity is Fixture:
+            return LiveRows([fixture])
+        return await orig_scalars(statement)
+
+    async def execute(statement, params=None):
+        if not isinstance(statement, TextClause):
+            columns = [col.get("entity") for col in statement.column_descriptions]
+            if columns == [Club, Club]:
+                return LiveRows([(row.club.id, row.club.name), (away_id, "Ботофарм")])
+            if columns == [Match, Match, Match]:
+                return LiveRows([(fixture_id, 2, 1)])
+        return await orig_execute(statement, params)
+
+    row.scalar = scalar
+    row.scalars = scalars
+    row.execute = execute
+    row.manager.timezone_name = "UTC"
+
+    result = await web.load_home(database, TESTER, now=NOW)
+    assert result["live_match"] is not None
+    assert result["live_match"]["kickoff"] is not None
+    assert result["live_match"] == {
+        "id": str(fixture_id),
+        "competition": "league",
+        "home": "<Аврора>",
+        "away": "Ботофарм",
+        "day": NOW.date().isoformat(),
+        "own": True,
+        "can_open": True,
+        "conditional": False,
+        "venue": "home",
+        "round": 3,
+        "stage": None,
+        "leg": None,
+        "kickoff": result["live_match"]["kickoff"],
+        "status": status,
+        "focus": None,
+        "intensity": None,
+        "score": (2, 1),
+        "winner": None,
+        "aggregate": None,
+        "penalties": None,
+    }
+    assert not row.added and not row.receipts
+    assert row.ownership.last_game_action_at == last_action
 
 
 async def test_http_home_requires_signed_allowlisted_identity_and_serves_assets():
@@ -130,6 +236,9 @@ async def test_http_home_requires_signed_allowlisted_identity_and_serves_assets(
         assert "telegram-web-app.js" in await root.text()
         for path in (
             "/app.js",
+            "/sections.js",
+            "/tournaments.js",
+            "/live.js",
             "/development.js",
             "/lineup.js",
             "/training.js",

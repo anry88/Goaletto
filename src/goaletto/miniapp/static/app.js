@@ -23,6 +23,8 @@ const calendarBack = document.querySelector("#calendar-back");
 const calendarPrev = document.querySelector("#calendar-prev");
 const calendarNext = document.querySelector("#calendar-next");
 const openMatch = document.querySelector("#open-match");
+const homeLive = document.querySelector("#home-live");
+const openLive = document.querySelector("#open-live");
 const matchPanel = document.querySelector("#match-panel");
 const matchBack = document.querySelector("#match-back");
 const matchCalendar = document.querySelector("#match-calendar");
@@ -174,6 +176,7 @@ let feedbackDraft = null;
 let returnRoute = null;
 let developmentTrail = [];
 let retryIsWrite = false;
+let currentLiveMatch = null;
 
 function validRoute(value) {
   if (!value || typeof value.view !== "string") return null;
@@ -296,6 +299,7 @@ function setLocale(language) {
   calendarPrev.textContent = words.previous;
   calendarNext.textContent = words.following;
   openMatch.textContent = words.nextMatch;
+  openLive.textContent = liveWords[locale].view;
   matchBack.textContent = words.clubBack;
   matchCalendar.textContent = words.calendar;
   sectionBack.textContent = words.clubBack;
@@ -320,7 +324,25 @@ function showPanel(panel) {
   }
 }
 
+function renderHomeLive(liveMatch) {
+  currentLiveMatch = liveMatch ?? null;
+  homeLive.hidden = !currentLiveMatch;
+  if (!currentLiveMatch) {
+    homeLive.removeAttribute("data-status");
+    return;
+  }
+  const words = languages[locale];
+  homeLive.dataset.status = currentLiveMatch.status;
+  document.querySelector("#home-live-badge").textContent = "LIVE";
+  document.querySelector("#home-live-meta").textContent = [
+    words.competitions[currentLiveMatch.competition],
+    words.statuses[currentLiveMatch.status],
+  ].filter(Boolean).join(" · ");
+  document.querySelector("#home-live-match").textContent = matchEventLabel(currentLiveMatch);
+}
+
 function showNotice(key) {
+  renderHomeLive(null);
   showPanel(notice);
   choose.hidden = key !== "noClub" && key !== "taken";
   entryHelp.hidden = !launch || key === "loading";
@@ -330,7 +352,7 @@ function showNotice(key) {
   statusLine.textContent = languages[locale][key];
 }
 
-function showClub(club) {
+function showClub(club, liveMatch = null) {
   const numbers = new Intl.NumberFormat(locale);
   document.querySelector("#club-name").textContent = [club.flag, club.name].filter(Boolean).join(" ");
   setPortrait(document.querySelector("#club-kit"), club.kit_png, 72);
@@ -339,6 +361,7 @@ function showClub(club) {
   document.querySelector("#supporters").textContent = numbers.format(club.supporters);
   document.querySelector("#capacity").textContent = numbers.format(club.stadium_capacity);
   document.querySelector("#vip").hidden = !club.vip;
+  renderHomeLive(liveMatch);
   selected = null;
   showPanel(clubPanel);
 }
@@ -409,7 +432,7 @@ async function request(path, render, payload, reject) {
 function renderHome(data) {
   setLocale(data.locale);
   ownerId = data.club?.ownership_id ?? null;
-  if (data.club) showClub(data.club);
+  if (data.club) showClub(data.club, data.live_match ?? null);
   else showNotice("noClub");
   returnRoute = null;
   developmentTrail = [];
@@ -918,7 +941,7 @@ if (launch) {
   telegram.ready();
   telegram.expand();
   for (const [button, screen] of [
-    [openSquad, "squad"], [openMatch, "match"], [openCalendar, "calendar"],
+    [openSquad, "squad"], [openMatch, "match"], [openLive, "live-match"], [openCalendar, "calendar"],
     [matchCalendar, "calendar"], [choose, "choose-club"],
     [entryHelp, "help"], [entryStars, "stars"],
     [document.querySelector("#squad-lineup"), "lineup"],
@@ -966,6 +989,9 @@ if (launch) {
     document.querySelector(`#${id}`).addEventListener("click", () => openDevelopment({view: "lineup"}));
   }
   openMatch.addEventListener("click", loadMatch);
+  openLive.addEventListener("click", () => {
+    if (currentLiveMatch) openDevelopment({view: "live-match", arg: currentLiveMatch.id});
+  });
   matchBack.addEventListener("click", goBack);
   matchCalendar.addEventListener("click", () => {
     returnRoute = {view: "match"};

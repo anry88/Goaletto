@@ -24,8 +24,8 @@ const sectionTitles = {
 };
 
 const mainSections = [
-  "lineup", "training", "standings", "history", "market", "free-agents", "staff", "scout",
-  "academy", "stadium", "finances", "friendly", "settings", "help",
+  "lineup", "training", "standings", "cup", "champions", "history", "market", "free-agents",
+  "staff", "scout", "academy", "stadium", "finances", "friendly", "settings", "help",
 ];
 
 const navMessages = {

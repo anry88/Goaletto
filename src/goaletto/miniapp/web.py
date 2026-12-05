@@ -31,7 +31,7 @@ from goaletto.domain.nationalities import flag
 from goaletto.infrastructure.database import Database
 from goaletto.infrastructure.models import MINIAPP_SCREENS, Manager
 from goaletto.miniapp.auth import read_actor, telegram_user, verified_launch
-from goaletto.miniapp.calendar import load_calendar, load_next_match
+from goaletto.miniapp.calendar import load_active_match, load_calendar, load_next_match
 from goaletto.miniapp.commands import (
     COMMANDS,
     CommandConflict,
@@ -76,12 +76,13 @@ class ClubSummary(TypedDict):
 class Home(TypedDict):
     locale: Literal["ru", "en"]
     club: ClubSummary | None
+    live_match: dict[str, object] | None
 
 
 async def load_home(database: Database, telegram_id: int, *, now: datetime) -> Home:
     async with database.transaction() as session:
         manager = await session.scalar(select(Manager).where(Manager.telegram_id == telegram_id))
-        home: Home = {"locale": "ru", "club": None}
+        home: Home = {"locale": "ru", "club": None, "live_match": None}
         if manager is None:
             return home
         home["locale"] = "en" if manager.locale == "en" else "ru"
@@ -91,6 +92,9 @@ async def load_home(database: Database, telegram_id: int, *, now: datetime) -> H
         except PermissionDenied:
             return home
         home["club"] = club_summary(card)
+        home["live_match"] = await load_active_match(
+            session, card.id, manager.timezone_name or "UTC"
+        )
         return home
 
 
@@ -295,7 +299,11 @@ def create_app(
             logger.warning("Mini App claim unavailable (%s)", type(exc).__name__)
             return error("unavailable", 503)
         return web.json_response(
-            {"club": club_summary(card), "locale": "en" if locale == "en" else "ru"},
+            {
+                "club": club_summary(card),
+                "locale": "en" if locale == "en" else "ru",
+                "live_match": None,
+            },
             headers=RESPONSE_HEADERS,
         )
 
