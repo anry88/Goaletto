@@ -1,3 +1,13 @@
+# Учёт задач — 13 ноября 2026
+
+По прямому решению владельца текущий трекер — Agent Tasklog, проект **GOA**
+(`a9666208-e8b9-4a77-a063-11513e244a36`). Для проектов и задач по умолчанию применять
+`agent-tasklog-workflow`; Linear доступен только как архив по явному запросу.
+Прежние указания ниже или в документах вести текущий учёт в Linear заменены этим
+решением. Старый AND-ID искать по пометке происхождения в Tasklog. Месячные проекты
+не создавать; самостоятельная работа получает отдельную задачу, а не запись в
+комментарии. Чтение/оформление бэклога не означает начать все задачи в работу.
+
 # Working on Goaletto
 
 - User clarification 2026-11-04 (AND-240): retire personal morale from new
@@ -225,7 +235,7 @@
   The catalog may be reused across people; lifecycle variants preserve the
   same identity; see docs/portrait-lifecycle.md. Visual bands do not decide retirement.
 - This repository is proprietary; do not change licensing without user instruction.
-- Keep Linear tasks aligned with meaningful completed work. Do not close unimplemented
+- Keep Agent Tasklog tasks aligned with meaningful completed work. Do not close unimplemented
   gameplay tasks merely because scaffolding exists.
 - Match practice integration 2026-10-15: new league locks pin match-practice-v2,
   persisted terms/staff/seed/participants and atomic form/skills/experience receipts.
