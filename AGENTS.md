@@ -125,6 +125,15 @@
   `main` before the next agent wave. Do not keep developing from old agent or
   integration branches. Coordinate shared models, migrations and bot/worker
   wiring with Codex; preserve other agents' uncommitted changes.
+- Keep local `main` in the primary checkout current. Before starting a task
+  and after publishing to `origin/main` from any worktree or merging on GitHub,
+  run `git fetch origin` and locate the primary checkout with `git worktree list`.
+  In that checkout, check `git status -sb`. If it is clean, on `main` and behind,
+  run `git merge --ff-only origin/main`. Verify that
+  `git rev-list --left-right --count main...origin/main` returns `0 0`.
+  If local edits, unpublished commits, another active branch or a failed fetch
+  prevent safe synchronization, preserve the work and report the blocker.
+  Never force an update, discard changes or switch another agent's branch.
 - Read README.md, docs/game-rules.md and the relevant docs before changing behavior.
 - User instructions override older GDD examples. Current rules are in the root GDD v2,
   docs/game-rules.md and docs/match-clock.md; docs/reference/original-gdd-v1.md is archival.
