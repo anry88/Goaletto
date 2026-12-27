@@ -213,10 +213,12 @@ async def activate_season(session: AsyncSession, season_id: UUID, at: datetime) 
             # A repeated activation must not release work reserved for rollover.
             (Job.payload["fixture_id"].astext.is_(None))
             | Job.payload["fixture_id"].astext.not_in(
-                select(Fixture.id.cast(String)).where(
+                select(Fixture.id.cast(String))
+                .join(Season, Season.id == Fixture.season_id)
+                .where(
                     Fixture.season_id == season_id,
                     Fixture.competition == "friendly",
-                    Fixture.scheduled_start_at >= season.ends_at,
+                    Fixture.scheduled_start_at >= Season.ends_at,
                 )
             ),
         )

@@ -25,6 +25,8 @@ from goaletto.infrastructure.models import (
     MatchCrowd,
     MatchDevelopment,
     MatchResult,
+    Season,
+    SeasonClub,
     SupporterChange,
 )
 
@@ -33,11 +35,24 @@ async def club_tier(session: AsyncSession, fixture: Fixture, club_id: UUID, at: 
     from goaletto.application.champions import league_season_for
     from goaletto.application.finances import ranking_at
 
-    season = (
-        await league_season_for(session, fixture.season_id, club_id)
-        if fixture.competition == "champions"
-        else fixture.season_id
-    )
+    season = fixture.season_id
+    if fixture.competition == "champions":
+        season = await league_season_for(session, fixture.season_id, club_id)
+    elif fixture.competition == "friendly" and club_id == fixture.away_club_id:
+        # Guest eligibility in the host calendar is not league membership.
+        host = await session.get(Season, fixture.season_id)
+        if host is None or host.cycle_epoch is None:
+            raise ValueError("Missing friendly calendar")
+        memberships = await session.scalars(
+            select(SeasonClub.season_id)
+            .join(Season, Season.id == SeasonClub.season_id)
+            .where(
+                SeasonClub.club_id == club_id,
+                Season.cycle_epoch == host.cycle_epoch,
+                Season.ends_at == host.ends_at,
+            )
+        )
+        season = memberships.one()
     return (await ranking_at(session, club_id, at, season_id=season))[1]
 
 
