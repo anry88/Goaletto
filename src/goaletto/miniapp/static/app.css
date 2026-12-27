@@ -272,7 +272,7 @@ h1 {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .home-live[data-status="live"] .live-dot {
+  .home-live .live-dot {
     animation: live-pulse 1.6s ease-in-out infinite;
   }
 }

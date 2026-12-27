@@ -100,6 +100,7 @@ function createHarness() {
   elements.get("#home-live").hidden = true;
 
   const requests = [];
+  const clickListeners = [];
   const context = vm.createContext({
     console,
     URLSearchParams,
@@ -165,7 +166,9 @@ function createHarness() {
       createElement(tag) {
         return makeElement(tag);
       },
-      addEventListener() {},
+      addEventListener(type, handler) {
+        if (type === "click") clickListeners.push(handler);
+      },
     },
     Telegram: {
       WebApp: {
@@ -202,11 +205,15 @@ function createHarness() {
   for (const file of ["sections.js", "development.js", "management.js", "tournaments.js", "live.js", "app.js"]) {
     vm.runInContext(readFileSync(join(assets, file), "utf8"), context);
   }
-  return {context, elements, requests};
+  function click(target) {
+    for (const handler of clickListeners) handler({target, isTrusted: true});
+    target.dispatch("click");
+  }
+  return {context, elements, requests, click};
 }
 
 test("home page renders links to both Cup and Champions Cup in RU and EN", async () => {
-  const {context, elements} = createHarness();
+  const {context, elements, requests, click} = createHarness();
   await new Promise((resolve) => setImmediate(resolve));
   const nav = elements.get("#club-sections");
   const mainSections = vm.runInContext("mainSections", context);
@@ -228,9 +235,19 @@ test("home page renders links to both Cup and Champions Cup in RU and EN", async
   );
 
   const opened = [];
-  context.loadTournament = (target) => opened.push({view: target.view, page: target.page});
-  nav.children.find((btn) => btn.dataset.screen === "cup").dispatch("click");
-  nav.children.find((btn) => btn.dataset.screen === "champions").dispatch("click");
+  context.loadTournament = (target) => {
+    opened.push({view: target.view, page: target.page});
+    context.setRoute(target.view);
+  };
+  let returns = 0;
+  context.loadHome = () => { returns++; context.setRoute("home"); };
+  for (const screen of ["cup", "champions"]) {
+    click(nav.children.find((btn) => btn.dataset.screen === screen));
+    context.goBack();
+  }
+  assert.equal(returns, 2);
+  assert.deepEqual(requests.filter((r) => r.path === "/api/v1/navigation")
+    .map((r) => JSON.parse(r.body).screen), ["cup", "champions"]);
   assert.deepEqual(opened, [{view: "cup", page: 1}, {view: "champions", page: 1}]);
 });
 
@@ -240,7 +257,7 @@ test("home page shows blinking live indicator and direct broadcast button only d
   assert(css.includes("@keyframes live-pulse"));
   assert(css.includes("@media (prefers-reduced-motion: no-preference)"));
 
-  const {context, elements} = createHarness();
+  const {context, elements, requests, click} = createHarness();
   await new Promise((resolve) => setImmediate(resolve));
   const homeLive = elements.get("#home-live");
   const openLive = elements.get("#open-live");
@@ -305,7 +322,9 @@ test("home page shows blinking live indicator and direct broadcast button only d
   context.loadHome = () => {
     returnedHome = true;
   };
-  openLive.dispatch("click");
+  click(openLive);
+  assert.deepEqual(requests.filter((r) => r.path === "/api/v1/navigation")
+    .map((r) => JSON.parse(r.body).screen), ["live-match"]);
   assert.deepEqual(visited, [fixtureId]);
   context.goBack();
   assert.equal(returnedHome, true);
