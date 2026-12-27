@@ -10,7 +10,7 @@ among all destination leagues at their new tier.
 
 import hashlib
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid5
 
@@ -21,6 +21,7 @@ from goaletto.application.analytics import require_utc
 from goaletto.application.game_actions import allocation_lock
 from goaletto.application.match_runtime import NotReady
 from goaletto.application.results import league_table
+from goaletto.domain.game_cycle import OFFSEASON_DAYS
 from goaletto.domain.league_allocation import (
     ALLOCATION_POLICY,
     AllocationResult,
@@ -40,6 +41,7 @@ from goaletto.infrastructure.models import (
     CupTie,
     Fixture,
     FixturePlan,
+    FriendlyInvitation,
     League,
     LeagueSet,
     MatchResult,
@@ -59,6 +61,32 @@ class ReadySeason:
     leagues: list[League]
     tables: dict[int, tuple[LeagueStanding, ...]]
     last_finish: datetime
+
+
+async def require_finished_fixtures(session: AsyncSession, season: Season) -> None:
+    # Announced offseason bookings have held jobs and transfer atomically.
+    next_bookings = select(FriendlyInvitation.plan_id).where(
+        FriendlyInvitation.season_id == season.id,
+        FriendlyInvitation.status == "accepted",
+        FriendlyInvitation.assigned_day >= season.ends_at.date(),
+        FriendlyInvitation.assigned_day < season.ends_at.date() + timedelta(days=OFFSEASON_DAYS),
+    )
+    unfinished = await session.scalar(
+        select(Fixture.id)
+        .where(
+            Fixture.season_id == season.id,
+            Fixture.status.not_in(("finished", "cancelled")),
+            ~(
+                (Fixture.status == "scheduled")
+                & (Fixture.competition == "friendly")
+                & (Fixture.scheduled_start_at >= season.ends_at)
+                & Fixture.id.in_(next_bookings)
+            ),
+        )
+        .limit(1)
+    )
+    if unfinished is not None:
+        raise NotReady("Season still has unfinished fixtures")
 
 
 async def load_ready_season(session: AsyncSession, season: Season, at: datetime) -> ReadySeason:
@@ -154,16 +182,7 @@ async def load_ready_season(session: AsyncSession, season: Season, at: datetime)
             or planned != finished
         ):
             raise NotReady("Champions cups have missing result receipts")
-    unfinished = await session.scalar(
-        select(Fixture.id)
-        .where(
-            Fixture.season_id == season.id,
-            Fixture.status.not_in(("finished", "cancelled")),
-        )
-        .limit(1)
-    )
-    if unfinished is not None:
-        raise NotReady("Season still has unfinished fixtures")
+    await require_finished_fixtures(session, season)
     unannounced = await session.scalar(
         select(FixturePlan.id)
         .where(

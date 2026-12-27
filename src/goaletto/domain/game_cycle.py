@@ -9,6 +9,7 @@ CYCLE_DAYS = 4
 CYCLE_SECONDS = 345600
 SEASON_CYCLES = 18
 OFFSEASON_CYCLES = 2  # Latest user decision: 18 + 2 cycles = 80 days.
+OFFSEASON_DAYS = OFFSEASON_CYCLES * CYCLE_DAYS
 HORIZON_DAYS = 10
 
 
@@ -24,6 +25,18 @@ class GameCycle:
     epoch: date
     index: int
     phase: Phase
+
+    @property
+    def offseason(self) -> bool:
+        # The same UTC days belong to the tail of the old calendar before
+        # rollover and the lead-in to the destination calendar afterwards.
+        return -OFFSEASON_CYCLES <= self.index < 0 or (
+            SEASON_CYCLES <= self.index < SEASON_CYCLES + OFFSEASON_CYCLES
+        )
+
+    @property
+    def friendly_day(self) -> bool:
+        return self.offseason or (0 <= self.index < SEASON_CYCLES and self.phase == Phase.FREE)
 
     @property
     def starts_on(self) -> date:

@@ -7,7 +7,7 @@ or match jobs are ever created: every row follows an explicit manager action.
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import or_, select, update
@@ -22,13 +22,14 @@ from goaletto.application.game_actions import (
     owned_club,
     user_effect,
 )
-from goaletto.domain.game_cycle import HORIZON_DAYS, Phase, cycle_on, midnight
+from goaletto.domain.game_cycle import HORIZON_DAYS, OFFSEASON_DAYS, cycle_on, midnight
 from goaletto.infrastructure.models import (
     Club,
     Fixture,
     FixturePlan,
     FriendlyInvitation,
     FriendlySearch,
+    Job,
     Manager,
     OutboxMessage,
     OwnershipPeriod,
@@ -77,7 +78,7 @@ async def compatible_opponent_season(
         raise ValueError("Opponent calendar is not ready or incompatible")
     assert away.cycle_epoch is not None
     cycle = cycle_on(away.cycle_epoch, day)
-    if not 0 <= cycle.index < 18 or cycle.phase != Phase.FREE:
+    if not cycle.friendly_day:
         raise ValueError("Opponent is outside a free season day")
     return away
 
@@ -88,7 +89,7 @@ def _require_future_free_day(today: date, day: date, epoch: date) -> None:
     if not today < day <= today.fromordinal(today.toordinal() + HORIZON_DAYS):
         raise ValueError("Friendly day is outside the planning horizon")
     cycle = cycle_on(epoch, day)
-    if not 0 <= cycle.index < 18 or cycle.phase != Phase.FREE:
+    if not cycle.friendly_day:
         raise ValueError("Friendly matches are played on the free day of the cycle")
 
 
@@ -115,7 +116,10 @@ async def _clash_plan(
     return found
 
 
-def _plan_id(season_id: UUID, home_id: UUID, away_id: UUID, day: date) -> UUID:
+def _plan_id(season_id: UUID, home_id: UUID, away_id: UUID, day: date, *, offseason: bool) -> UUID:
+    if offseason:
+        # A cross-set transfer can change both the season and the host league set.
+        return uuid5(home_id, f"offseason-friendly:{away_id}:{day.isoformat()}")
     return uuid5(season_id, f"friendly:{home_id}:{away_id}:{day.isoformat()}")
 
 
@@ -130,7 +134,10 @@ async def _create_plan(
     from goaletto.application.training import reserve_match_day
 
     clubs = (home_id, away_id)
-    plan_id = _plan_id(season.id, home_id, away_id, day)
+    epoch = season.cycle_epoch
+    assert epoch is not None
+    cycle = cycle_on(epoch, day)
+    plan_id = _plan_id(season.id, home_id, away_id, day, offseason=cycle.offseason)
     existing = await session.get(FixturePlan, plan_id)
     if existing is not None:
         if (
@@ -144,15 +151,18 @@ async def _create_plan(
     if await _clash_plan(session, clubs, day, exclude=plan_id) is not None:
         raise ValueError("A club already has a match that day")
     await reserve_match_day(session, clubs, day, at, competition="friendly")
-    epoch = season.cycle_epoch
-    assert epoch is not None
-    cycle = cycle_on(epoch, day)
+    # Offseason friendlies use the day within the break (1..8), never a
+    # negative or out-of-range league round.
+    round_number = cycle.index + 1
+    if cycle.offseason:
+        first = season.ends_at.date() if day >= epoch else epoch - timedelta(days=OFFSEASON_DAYS)
+        round_number = (day - first).days + 1
     plan = FixturePlan(
         id=plan_id,
         season_id=season.id,
         league_id=None,
         competition="friendly",
-        round_number=cycle.index + 1,
+        round_number=round_number,
         home_club_id=home_id,
         away_club_id=away_id,
         conditional_ref=None,
@@ -187,7 +197,7 @@ async def schedule_friendly(
     - Only the current owner of the home club may schedule, via an explicit
       request. No automatic matchmaking, invitations or jobs are created.
     - ``day`` must be a strictly future UTC date within the 10-day horizon
-      and fall on the FREE phase of the club's active four-day season.
+      and fall in the offseason or on the FREE phase of a playing cycle.
     - Opponent must have a compatible ready calendar and currently be a bot club.
       Owned clubs play only by invitation: see :func:`invite_friendly`.
     - Either club having any FixturePlan that day (including conditional
@@ -376,6 +386,20 @@ async def invite_friendly(
     return row
 
 
+def _booking_calendar(origin: Season | None, current: Season, day: date) -> bool:
+    """The invitation always retains the season in which it was created."""
+    if origin is None:
+        return False
+    if origin.id == current.id:
+        return True
+    return (
+        origin.status == "rolled_over"
+        and origin.ends_at.date() <= day < origin.ends_at.date() + timedelta(days=OFFSEASON_DAYS)
+        and current.cycle_epoch is not None
+        and day < current.cycle_epoch
+    )
+
+
 async def respond_friendly(
     session: AsyncSession, actor: Actor, invitation_id: UUID, *, accept: bool
 ) -> FriendlyInvitation:
@@ -421,20 +445,12 @@ async def respond_friendly(
             row.status, row.responded_at = "expired", actor.at
             await session.flush()
             return row
-        season = await session.get(Season, row.season_id)
-        if (
-            season is None
-            or season.cycle_epoch is None
-            or season.status not in {"scheduled", "active"}
+        season = await _active_season(session, row.home_club_id)
+        if not _booking_calendar(
+            await session.get(Season, row.season_id), season, row.assigned_day
         ):
-            raise ValueError("Missing club calendar")
-        current_home = await _active_season(session, row.home_club_id)
-        if current_home.id != season.id:
             raise ValueError("Challenge belongs to an earlier season")
         await compatible_opponent_season(session, season, row.away_club_id, row.assigned_day)
-        cycle = cycle_on(season.cycle_epoch, row.assigned_day)
-        if not 0 <= cycle.index < 18 or cycle.phase != Phase.FREE:
-            raise ValueError("Friendly matches are played on the free day of the cycle")
         plan = await _create_plan(
             session, season, row.home_club_id, row.away_club_id, row.assigned_day, actor.at
         )
@@ -588,11 +604,7 @@ async def challenge_days(session: AsyncSession, actor: Actor) -> tuple[date, ...
     days = tuple(
         today.fromordinal(today.toordinal() + offset) for offset in range(1, HORIZON_DAYS + 1)
     )
-    free = tuple(
-        day
-        for day in days
-        if 0 <= cycle_on(epoch, day).index < 18 and cycle_on(epoch, day).phase == Phase.FREE
-    )
+    free = tuple(day for day in days if cycle_on(epoch, day).friendly_day)
     if not free:
         return ()
     plans = {
@@ -716,9 +728,70 @@ async def challenge_opponents(
     )
 
 
-async def authenticate_fixture(session: AsyncSession, fixture: "Fixture") -> None:
-    from goaletto.infrastructure.models import FixturePlan
+async def carry_offseason_friendlies(
+    session: AsyncSession,
+    season_ids: list[UUID],
+    destinations: dict[UUID, UUID],
+    first_day: date,
+) -> None:
+    """Move accepted plans under the rollover lock. Invitations retain their origin."""
+    bookings = await session.scalars(
+        select(FriendlyInvitation)
+        .where(
+            FriendlyInvitation.season_id.in_(season_ids),
+            FriendlyInvitation.assigned_day >= first_day,
+            FriendlyInvitation.assigned_day < first_day + timedelta(days=OFFSEASON_DAYS),
+            FriendlyInvitation.status == "accepted",
+        )
+        .with_for_update()
+    )
+    for booking in bookings.all():
+        old = booking.season_id
+        destination = destinations[booking.home_club_id]
+        plan = await session.get(FixturePlan, booking.plan_id, with_for_update=True)
+        if (
+            plan is None
+            or plan.season_id != old
+            or plan.competition != "friendly"
+            or plan.assigned_day != booking.assigned_day
+            or (plan.home_club_id, plan.away_club_id)
+            != (booking.home_club_id, booking.away_club_id)
+        ):
+            raise ValueError("Inconsistent offseason booking")
+        await session.execute(
+            insert(SeasonContestant)
+            .values(season_id=destination, club_id=booking.away_club_id)
+            .on_conflict_do_nothing()
+        )
+        plan.season_id = destination
+        if plan.announced_at is None:
+            continue  # The destination horizon will announce this plan.
+        fixture = await session.get(Fixture, plan.id, with_for_update=True)
+        if (
+            fixture is None
+            or fixture.season_id != old
+            or fixture.status != "scheduled"
+            or fixture.competition != "friendly"
+            or fixture.scheduled_start_at.date() != plan.assigned_day
+        ):
+            raise ValueError("Inconsistent offseason fixture")
+        fixture.season_id = destination
+        # Keep the announced kickoff, job identities, dedupe keys and due times.
+        await session.execute(
+            update(Job)
+            .where(
+                Job.status == "held",
+                Job.payload["season_id"].astext == str(old),
+                Job.payload["fixture_id"].astext == str(plan.id),
+            )
+            .values(status="pending", payload=Job.payload.concat({"season_id": str(destination)}))
+            .execution_options(synchronize_session=False)
+        )
+    await session.flush()
 
+
+async def authenticate_fixture(session: AsyncSession, fixture: "Fixture") -> None:
+    season = await session.get(Season, fixture.season_id)
     plan = await session.get(FixturePlan, fixture.id)
     booking = await session.scalar(
         select(FriendlyInvitation).where(
@@ -729,13 +802,23 @@ async def authenticate_fixture(session: AsyncSession, fixture: "Fixture") -> Non
     if (
         plan is None
         or booking is None
+        or season is None
+        or season.cycle_epoch is None
+        or not _booking_calendar(
+            await session.get(Season, booking.season_id), season, booking.assigned_day
+        )
         or plan.competition != "friendly"
         or fixture.competition != "friendly"
         or fixture.neutral
         or fixture.leg is not None
         or plan.id
         != _plan_id(
-            plan.season_id, booking.home_club_id, booking.away_club_id, booking.assigned_day
+            plan.season_id,
+            booking.home_club_id,
+            booking.away_club_id,
+            booking.assigned_day,
+            offseason=booking.assigned_day < season.cycle_epoch
+            or booking.assigned_day >= season.ends_at.date(),
         )
         or (plan.home_club_id, plan.away_club_id) != (booking.home_club_id, booking.away_club_id)
         or (fixture.home_club_id, fixture.away_club_id)

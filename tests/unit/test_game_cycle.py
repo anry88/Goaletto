@@ -48,3 +48,19 @@ def test_cycle_transfer_windows_and_explicit_wage_units():
         assert window.contains(at) and window.closes_at == end + timedelta(days=8)
     assert accrued_wage(700, 2 * 86400, 604800) == 200
     assert accrued_wage(700, 2 * 86400, 345600) == 350
+
+
+def test_friendly_days_on_both_sides_of_rollover():
+    epoch = season_epoch(FIRST)
+    end = season_end(FIRST)
+    next_epoch = season_epoch(next_first_league(FIRST, end, end))
+    for offset in range(8):
+        day = end.date() + timedelta(days=offset)
+        for base in (epoch, next_epoch):
+            cycle = cycle_on(base, day)
+            assert cycle.offseason and cycle.friendly_day
+    assert not cycle_on(epoch, next_epoch).friendly_day
+    assert not cycle_on(next_epoch, end.date() - timedelta(days=1)).friendly_day
+    assert [
+        i for i in range(72) if cycle_on(epoch, epoch + timedelta(days=i)).friendly_day
+    ] == list(range(2, 72, 4))

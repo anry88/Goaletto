@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid5
 
-from sqlalchemy import select, text, update
+from sqlalchemy import String, cast, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -210,10 +210,18 @@ async def activate_season(session: AsyncSession, season_id: UUID, at: datetime) 
             Job.status == "held",
             Job.kind.in_(RUNTIME_KINDS | {"season.rollover", "calendar.materialize"}),
             Job.payload["season_id"].astext == str(season_id),
+            # A repeated activation must not release work reserved for rollover.
+            (Job.payload["fixture_id"].astext.is_(None))
+            | Job.payload["fixture_id"].astext.not_in(
+                select(Fixture.id.cast(String)).where(
+                    Fixture.season_id == season_id,
+                    Fixture.competition == "friendly",
+                    Fixture.scheduled_start_at >= season.ends_at,
+                )
+            ),
         )
         .values(status="pending")
     )
-    from sqlalchemy import String, cast
 
     from goaletto.infrastructure.models import SeasonClub
 
@@ -817,7 +825,14 @@ async def handle_calendar_job(session: AsyncSession, job: Job, at: datetime) -> 
         by_id = {c.id: c for c in clubs}
         home, away = by_id[fixture.home_club_id], by_id[fixture.away_club_id]
         season = await session.get(Season, fixture.season_id)
-        if season is None or season.status != "active":
+        if season is None or not (
+            season.status == "active"
+            and (fixture.competition != "friendly" or fixture.scheduled_start_at < season.ends_at)
+            or season.status == "scheduled"
+            and fixture.competition == "friendly"
+            and season.cycle_epoch is not None
+            and fixture.scheduled_start_at.date() < season.cycle_epoch
+        ):
             raise NotReady("Season has not opened")
         from goaletto.application.stadium import crowd_for_fixture, pin_crowd
 

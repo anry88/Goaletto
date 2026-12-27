@@ -1,6 +1,6 @@
 """Durable rolling announcement horizon. No Telegram or wall-clock reads."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from uuid import UUID, uuid5
 
 from sqlalchemy import or_, select
@@ -84,6 +84,16 @@ async def add_plan(session: AsyncSession, fixture: ScheduledFixture, at: datetim
     )
 
 
+def _competition_day(competition: str, epoch: date, day: date) -> bool:
+    cycle = cycle_on(epoch, day)
+    if competition == "friendly":
+        return cycle.friendly_day
+    return (
+        cycle.phase
+        == {"league": Phase.LEAGUE, "cup": Phase.CUP, "champions": Phase.CHAMPIONS}[competition]
+    )
+
+
 async def plan_horizon(session: AsyncSession, season_id: UUID, at: datetime) -> int:
     require_utc(at)
     await allocation_lock(session)
@@ -110,15 +120,8 @@ async def plan_horizon(session: AsyncSession, season_id: UUID, at: datetime) -> 
     )
     made = 0
     for plan in plans:
-        required_phase = {
-            "league": Phase.LEAGUE,
-            "cup": Phase.CUP,
-            "champions": Phase.CHAMPIONS,
-            "friendly": Phase.FREE,
-        }[plan.competition]
-        if (
-            season.cycle_epoch is not None
-            and cycle_on(season.cycle_epoch, plan.assigned_day).phase != required_phase
+        if season.cycle_epoch is not None and not _competition_day(
+            plan.competition, season.cycle_epoch, plan.assigned_day
         ):
             plan.blocked_reason = "invalid_competition_day"
             continue
@@ -216,10 +219,16 @@ async def plan_horizon(session: AsyncSession, season_id: UUID, at: datetime) -> 
             )
         )
         await session.flush()
+        # Announce the kickoff now. Only the destination roster may play it.
+        hold = plan.competition == "friendly" and plan.assigned_day >= season.ends_at.date()
         for work in fixture_work(fixture):
             await session.execute(
                 insert(Job)
-                .values(**job_row(season.id, work, revision=plan.revision))
+                .values(
+                    **job_row(
+                        season.id, work, "held" if hold else "pending", revision=plan.revision
+                    )
+                )
                 .on_conflict_do_nothing(index_elements=["dedupe_key"])
             )
         plan.announced_at, plan.planning_until, plan.blocked_reason = at, until, None
@@ -259,16 +268,11 @@ async def recover_unannounced_plan(
         raise ValueError("Recovery requires an unannounced plan and a future UTC date")
     season = await session.get(Season, plan.season_id)
 
-    required = {
-        "league": Phase.LEAGUE,
-        "cup": Phase.CUP,
-        "champions": Phase.CHAMPIONS,
-        "friendly": Phase.FREE,
-    }[plan.competition]
     if (
         season is None
         or season.cycle_epoch is None
-        or cycle_on(season.cycle_epoch, day.date()).phase != required
+        or not _competition_day(plan.competition, season.cycle_epoch, day.date())
+        or (plan.competition == "friendly" and day.date() != plan.assigned_day)
     ):
         raise ValueError("Recovery must retain the competition phase")
     from goaletto.application.training import reserve_match_day

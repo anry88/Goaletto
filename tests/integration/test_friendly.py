@@ -540,3 +540,112 @@ async def test_adjacent_utc_day_overlap_rejects_request_atomically(sessions):
             )
             == 0
         )
+
+
+async def test_advance_offseason_booking_survives_rollover_and_plays_before_open(
+    sessions, monkeypatch
+):
+    from goaletto.application import season_rollover
+    from goaletto.application.allocation import ReadySeason, require_finished_fixtures
+    from goaletto.application.friendly import challenge_days, challenge_opponents
+    from goaletto.application.match_runtime import NotReady, activate_season
+    from goaletto.application.results import league_table
+    from goaletto.application.training import apply_training, load_training
+    from goaletto.infrastructure.models import Club, League, TrainingPlan
+
+    actor, home, guest, away, sid, _ = await _two_owners(sessions)
+    async with sessions.begin() as s:
+        season = await s.get(Season, sid)
+        end = season.ends_at
+        now = end - timedelta(hours=12)
+        actor, guest = replace(actor, at=now), replace(guest, at=now)
+        days = [end.date() + timedelta(days=i) for i in range(8)]
+        assert await challenge_days(s, actor) == tuple(days)
+        dates = await load_training(s, actor, record=False)
+        assert all(not d.reason for d in dates.dates[1:9])
+        assert dates.dates[9].reason == "calendar_pending"
+        assert any(
+            c.club_id == away
+            for c in await challenge_opponents(s, actor, days[0], (await s.get(Club, away)).name)
+        )
+        invite = await invite_friendly(s, action(actor), away, days[0])
+        accepted = await respond_friendly(s, action(guest), invite.id, accept=True)
+        pid = accepted.plan_id
+        fixture = await s.get(Fixture, pid)
+        kickoff = fixture.scheduled_start_at
+        assert kickoff.date() == days[0]
+        await activate_season(s, sid, now)
+        assert await _next_job(s, pid) is None
+        assert days[0] not in await challenge_days(s, guest)
+        pending = await invite_friendly(s, action(actor), away, days[2])
+        with pytest.raises(ValueError, match="match day"):
+            await select_training(
+                s,
+                action(actor),
+                ownership_id=dates.ownership_id,
+                week=end,
+                focus=Focus.TEAM,
+                intensity=Intensity.MEDIUM,
+                clock=lambda: now,
+            )
+        training = await select_training(
+            s,
+            action(actor),
+            ownership_id=dates.ownership_id,
+            week=end + timedelta(days=1),
+            focus=Focus.TEAM,
+            intensity=Intensity.MEDIUM,
+            clock=lambda: now,
+        )
+        with pytest.raises(ValueError, match="Training already occupies"):
+            await invite_friendly(s, action(guest), home, days[1])
+        assert days[1] not in await challenge_days(s, actor)
+        work = await s.scalar(select(Job).where(Job.payload["plan_id"].astext == str(training.id)))
+        with pytest.raises(NotReady, match="rollover"):
+            await apply_training(s, work, work.due_at)
+        with pytest.raises(NotReady, match="unfinished fixtures"):
+            await require_finished_fixtures(s, season)
+        # Only the accepted offseason game can remain scheduled at the boundary.
+        for other in await s.scalars(select(Fixture).where(Fixture.id != pid)):
+            other.status = "cancelled"
+        await s.flush()
+        await require_finished_fixtures(s, season)
+
+    # Supply final standings without simulating 547 unrelated competition matches.
+    async def ready(session, season, at):
+        leagues = list(
+            await session.scalars(
+                select(League).where(League.league_set_id == season.league_set_id)
+            )
+        )
+        tables = {
+            league.tier: await league_table(session, season.id, league.id) for league in leagues
+        }
+        return ReadySeason(season, leagues, tables, end)
+
+    monkeypatch.setattr(season_rollover, "load_ready_season", ready)
+    async with sessions.begin() as s:
+        result = await season_rollover.rollover_season(s, sid, end)
+        assert result.created
+    async with sessions.begin() as s:
+        assert not (await season_rollover.rollover_season(s, sid, end)).created
+        fixture = await s.get(Fixture, pid)
+        assert fixture.season_id == result.next_season_id
+        assert fixture.scheduled_start_at == kickoff
+        assert (await _next_job(s, pid)).payload["season_id"] == str(result.next_season_id)
+        for who in (actor, guest):
+            schedule = await load_schedule(s, replace(action(who), at=end), record=False)
+            assert any(
+                e.id == pid and e.kickoff == kickoff for d in schedule.days for e in d.entries
+            )
+        later = await respond_friendly(s, replace(action(guest), at=end), pending.id, accept=True)
+        assert later.status == "accepted" and later.season_id == sid
+        assert (await s.get(Fixture, later.plan_id)).season_id == result.next_season_id
+    await _play(sessions, pid)
+    async with sessions.begin() as s:
+        assert (await s.get(Season, result.next_season_id)).status == "scheduled"
+        assert (await s.get(Fixture, pid)).status == "finished"
+        assert await s.scalar(select(MatchResult.fixture_id).where(MatchResult.fixture_id == pid))
+        work = await s.scalar(select(Job).where(Job.payload["plan_id"].astext == str(training.id)))
+        await apply_training(s, work, work.due_at)
+        assert (await s.get(TrainingPlan, training.id)).status == "applied"

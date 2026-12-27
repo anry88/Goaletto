@@ -21,7 +21,7 @@ from goaletto.application.game_actions import (
 from goaletto.application.match_runtime import NotReady
 from goaletto.application.recovery import recover_player
 from goaletto.application.training_staff import qualifications, staff_roster, training_staff
-from goaletto.domain.game_cycle import HORIZON_DAYS, midnight
+from goaletto.domain.game_cycle import HORIZON_DAYS, OFFSEASON_DAYS, midnight
 from goaletto.domain.kickoff import BASELINE_MINUTE, KickoffPreference, preference_utc
 from goaletto.domain.staff_effects import POLICY as LEGACY_STAFF_POLICY
 from goaletto.domain.training import (
@@ -96,6 +96,15 @@ def week_start(at: datetime) -> datetime:
     return midnight(at.date())
 
 
+async def _calendar_end(session: AsyncSession, club_id: UUID) -> datetime | None:
+    known_end = await session.scalar(
+        select(func.max(Season.ends_at))
+        .join(SeasonClub, SeasonClub.season_id == Season.id)
+        .where(SeasonClub.club_id == club_id)
+    )
+    return known_end
+
+
 async def training_dates(
     session: AsyncSession, club_id: UUID, at: datetime, days: tuple[datetime, ...]
 ) -> tuple[TrainingDate, ...]:
@@ -132,11 +141,7 @@ async def training_dates(
             await session.execute(select(Club.id, Club.name).where(Club.id.in_(club_ids)))
         ).all()
     }
-    known_end = await session.scalar(
-        select(func.max(Season.ends_at))
-        .join(SeasonClub, SeasonClub.season_id == Season.id)
-        .where(SeasonClub.club_id == club_id)
-    )
+    known_end = await _calendar_end(session, club_id)
     chosen = set(
         (
             await session.scalars(
@@ -177,7 +182,7 @@ async def training_dates(
             conditional = club_id not in (plan.home_club_id, plan.away_club_id)
             reason, competition = ("conditional" if conditional else "match"), plan.competition
             opponent_id = plan.away_club_id if plan.home_club_id == club_id else plan.home_club_id
-        elif known_end is not None and day >= known_end:
+        elif known_end is not None and day >= known_end + timedelta(days=OFFSEASON_DAYS):
             reason = "calendar_pending"
         result.append(TrainingDate(day, reason, names.get(opponent_id), competition, day in chosen))
     return tuple(result)
@@ -459,6 +464,10 @@ async def apply_training(session: AsyncSession, job: Job, at: datetime) -> None:
         raise ValueError("Invalid training schedule or policy")
     if at < plan.due_at:
         raise NotReady("Training time has not arrived")
+    # A midnight session must not train the outgoing roster if rollover is late.
+    known_end = await _calendar_end(session, plan.club_id)
+    if known_end is not None and plan.week_start >= known_end:
+        raise NotReady("Training awaits season rollover")
     if await training_blocked(session, plan.club_id, plan.week_start):
         plan.status = "cancelled"
         plan.results = [{"reason": "match_day"}]

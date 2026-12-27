@@ -292,7 +292,18 @@ async def rollover_season(session: AsyncSession, season_id: UUID, at: datetime) 
             )
         )
     from goaletto.application.champions import initialize_cohort_champions
+    from goaletto.application.friendly import carry_offseason_friendlies
 
+    await carry_offseason_friendlies(session, season_ids, player_seasons, season.ends_at.date())
+    # Terminal old work cannot start again; finance jobs are club-period work and continue.
+    await session.execute(
+        update(Job)
+        .where(
+            Job.payload["season_id"].astext.in_([str(sid) for sid in season_ids]),
+            Job.status.in_(("pending", "held")),
+        )
+        .values(status="done", last_error=None)
+    )
     await initialize_cohort_champions(session, ready, future, at)
     from goaletto.application.calendar_planning import plan_horizon
 
@@ -670,15 +681,6 @@ async def _rollover_one(
 
     await initialize_season_cup(session, next_id, at)
     await plan_horizon(session, next_id, at)
-    # Terminal old work cannot start again; finance jobs are club-period work and continue.
-    await session.execute(
-        update(Job)
-        .where(
-            Job.payload["season_id"].astext == str(season.id),
-            Job.status.in_(("pending", "held")),
-        )
-        .values(status="done", last_error=None)
-    )
     season.status, season.rollover_completed_at = "rolled_over", at
     session.add(
         SeasonRolloverReceipt(
